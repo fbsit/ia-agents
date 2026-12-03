@@ -1893,7 +1893,7 @@ def test_public_widget_chat_repeat_policy_uses_generic_then_cached(
     assert fourth_payload["answer"] == third_payload["answer"]
 
 
-def test_public_widget_chat_close_intent_short_circuits(
+def test_public_widget_chat_close_phrase_does_not_short_circuit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("PUBLIC_WIDGET_SIGNING_SECRET", "widget-secret")
@@ -1946,8 +1946,9 @@ def test_public_widget_chat_close_intent_short_circuits(
     )
     assert close_response.status_code == 200
     payload = close_response.json()
-    assert payload["response_mode"] == "conversation_closed"
-    assert "cerramos por ahora" in payload["answer"].lower()
+    # El cierre automatico se quito a proposito: en checkout "listo" significa confirmar.
+    assert payload["response_mode"] != "conversation_closed"
+    assert "cerramos por ahora" not in payload["answer"].lower()
 
 
 def test_chat_report_summary_with_memory_audit_backend(

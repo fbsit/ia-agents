@@ -10,6 +10,15 @@ from urllib import error, request
 from clasificacion_langchain.analytics.llm_usage import record_llm_result
 
 
+# Respaldo cuando el clasificador LLM no responde o no esta seguro: si la consulta
+# pide datos propios de la empresa, sin conocimiento cargado hay que abstenerse
+# en vez de dejar que el LLM general invente politicas, horarios o precios.
+_COMPANY_SPECIFIC_PATTERN = re.compile(
+    r"\b(nuestr[oa]s?\s+empresa|mi\s+empresa|su\s+empresa|de\s+la\s+compa(?:n|ñ)[ií]a|pol[ií]ticas?\s+intern[oa]s?|reglamento\s+intern[oa]|intern[oa]s?\s+de\s+la\s+empresa)\b",
+    re.IGNORECASE,
+)
+
+
 @dataclass
 class OrchestrationDecision:
     intent: str
@@ -161,8 +170,10 @@ class AgentIntentOrchestrator:
                 openai_api_key=openai_api_key,
                 anthropic_api_key=anthropic_api_key,
             )
-            if llm_intent is not None:
+            if llm_intent is not None and llm_intent != "unknown":
                 return llm_intent
+        if _COMPANY_SPECIFIC_PATTERN.search(text):
+            return "company_specific"
         return "unknown"
 
     def decide(

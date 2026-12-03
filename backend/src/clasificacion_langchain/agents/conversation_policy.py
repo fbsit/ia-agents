@@ -185,6 +185,32 @@ class ConversationPolicyEngine:
         if state.status == "closed":
             state.status = "open"
 
+        # Repeticion: 3ra vez -> respuesta generica sin LLM; 4ta+ -> ultima respuesta cacheada.
+        # El cierre por "gracias/listo" se quito a proposito (048e2e9): en checkout "listo" confirma.
+        if repeat_count >= self.cached_repeat_threshold and state.last_answer.strip():
+            self.state_store.save_state(key, state, self.ttl_seconds)
+            return ConversationPolicyDecision(
+                action="repeat_cached",
+                reason="repeat_threshold_cached",
+                repeat_count=repeat_count,
+                answer=state.last_answer,
+            )
+
+        if repeat_count >= self.generic_repeat_threshold:
+            answer = (
+                "Veo que repetiste la misma consulta varias veces. Para no marearte, "
+                "te resumo: esta consulta ya fue respondida. Si quieres, la reformulamos "
+                "o te derivo con soporte humano."
+            )
+            state.last_answer = answer
+            self.state_store.save_state(key, state, self.ttl_seconds)
+            return ConversationPolicyDecision(
+                action="repeat_generic",
+                reason="repeat_threshold_generic",
+                repeat_count=repeat_count,
+                answer=answer,
+            )
+
         self.state_store.save_state(key, state, self.ttl_seconds)
         return ConversationPolicyDecision(
             action="proceed",
