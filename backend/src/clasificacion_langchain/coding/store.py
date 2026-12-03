@@ -9,6 +9,7 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any
+from clasificacion_langchain.persistence import dbapi
 
 JOB_STATUSES = {"queued", "running", "done", "failed", "cancelled"}
 
@@ -67,7 +68,7 @@ class CodingStore:
             )
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=10)
+        conn = dbapi.connect(self.db_path, timeout=10)
         conn.row_factory = sqlite3.Row
         return conn
 

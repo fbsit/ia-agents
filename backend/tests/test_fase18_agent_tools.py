@@ -192,7 +192,9 @@ def test_openai_tool_loop_runs_read_flow_and_persists_execution(env, monkeypatch
     import sqlite3
 
     db = env["runtime"].telemetry_service
-    rows = sqlite3.connect(db.store.db_path).execute("SELECT llm_calls_json, prompt_tokens FROM chat_turn_telemetry ORDER BY rowid DESC LIMIT 1").fetchall()
+    from clasificacion_langchain.persistence import dbapi
+
+    rows = dbapi.connect(db.store.db_path).execute("SELECT llm_calls_json, prompt_tokens FROM chat_turn_telemetry ORDER BY id DESC LIMIT 1").fetchall()
     calls = json.loads(rows[0][0])
     assert [c["model"] for c in calls if c["purpose"] == "tool"] == ["consultar_pedido"] and rows[0][1] == 100
 

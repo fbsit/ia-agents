@@ -8,6 +8,7 @@ import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from clasificacion_langchain.persistence import dbapi
 
 
 logger = logging.getLogger(__name__)
@@ -113,7 +114,7 @@ class SqliteAgentFeedbackStore:
             )
 
     def _connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(self.db_path, timeout=30)
+        return dbapi.connect(self.db_path, timeout=30)
 
     def record(self, record: AgentFeedbackRecord) -> None:
         with self._lock, self._connect() as conn:

@@ -9,6 +9,7 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any
+from clasificacion_langchain.persistence import dbapi
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS memory_agent_config (
@@ -135,7 +136,7 @@ class MemoryStore:
             conn.executescript(SCHEMA)
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=30)
+        conn = dbapi.connect(self.db_path, timeout=30)
         conn.row_factory = sqlite3.Row
         return conn
 
@@ -214,7 +215,9 @@ class MemoryStore:
             sql += " AND (s.subject_id LIKE ? OR IFNULL(s.display_name, '') LIKE ? OR IFNULL(s.email, '') LIKE ?)"
             like = f"%{query}%"
             params.extend([like, like, like])
-        sql += " GROUP BY s.subject_kind, s.subject_id ORDER BY last_seen DESC LIMIT ?"
+        # company_id/org_id ya estan fijos por el WHERE; van en el GROUP BY porque Postgres (a diferencia
+        # de SQLite) exige agrupar las columnas que usa la subconsulta correlacionada.
+        sql += " GROUP BY s.company_id, s.org_id, s.subject_kind, s.subject_id ORDER BY last_seen DESC LIMIT ?"
         params.append(int(limit))
         with self._connect() as conn:
             rows = conn.execute(sql, tuple(params)).fetchall()

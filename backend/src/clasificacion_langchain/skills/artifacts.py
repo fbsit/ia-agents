@@ -16,6 +16,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
+from clasificacion_langchain.persistence import dbapi
 
 ARTIFACT_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 STATUSES = {"pending", "ready", "failed"}
@@ -151,7 +152,7 @@ class SkillArtifactStore:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_skill_artifacts_agent ON skill_artifacts (company_id, agent_id, created_at)")
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=10)
+        conn = dbapi.connect(self.db_path, timeout=10)
         conn.row_factory = sqlite3.Row
         return conn
 

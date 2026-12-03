@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 import httpx
+from clasificacion_langchain.persistence import dbapi
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +109,7 @@ class WhatsAppConnectionStore:
             conn.executescript(SCHEMA)
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=30)
+        conn = dbapi.connect(self.db_path, timeout=30)
         conn.row_factory = sqlite3.Row
         return conn
 

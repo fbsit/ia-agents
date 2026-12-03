@@ -12,6 +12,7 @@ import threading
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
+from clasificacion_langchain.persistence import dbapi
 
 
 def utc_now() -> str:
@@ -33,7 +34,7 @@ class RagEvalStore:
         self._ensure_schema()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=15)
+        conn = dbapi.connect(self.db_path, check_same_thread=False, timeout=15)
         conn.row_factory = sqlite3.Row
         return conn
 

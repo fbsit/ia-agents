@@ -30,6 +30,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from clasificacion_langchain.flows.workspace_nodes import recipient_allowed, recipients_of
+from clasificacion_langchain.persistence import dbapi
 
 LIMIT_KEYS = {
     "per_conversation", "per_day", "max_results", "allowed_recipients", "max_recipients",
@@ -140,7 +141,7 @@ class ToolUsageStore:
             )
 
     def _connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(self.db_path, timeout=30)
+        return dbapi.connect(self.db_path, timeout=30)
 
     def count(self, agent_id: str, tool_key: str, scope_kind: str, scope_id: str) -> int:
         with self._connect() as conn:
@@ -157,7 +158,7 @@ class ToolUsageStore:
                 conn.execute(
                     """
                     INSERT INTO agent_tool_usage (agent_id, tool_key, scope_kind, scope_id, count, updated_at) VALUES (?, ?, ?, ?, 1, ?)
-                    ON CONFLICT(agent_id, tool_key, scope_kind, scope_id) DO UPDATE SET count = count + 1, updated_at = excluded.updated_at
+                    ON CONFLICT(agent_id, tool_key, scope_kind, scope_id) DO UPDATE SET count = agent_tool_usage.count + 1, updated_at = excluded.updated_at
                     """,
                     (agent_id, tool_key, kind, scope, stamp),
                 )

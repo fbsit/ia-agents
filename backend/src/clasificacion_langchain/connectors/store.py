@@ -15,6 +15,7 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any
+from clasificacion_langchain.persistence import dbapi
 
 PUBLIC_FIELDS = (
     "connection_id",
@@ -174,7 +175,7 @@ class ConnectorStore:
                 conn.execute("ALTER TABLE agent_tool_flows ADD COLUMN action_tag TEXT")
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=30)
+        conn = dbapi.connect(self.db_path, timeout=30)
         conn.row_factory = sqlite3.Row
         return conn
 

@@ -37,6 +37,7 @@ from clasificacion_langchain.flows.tool_registry import PAGED_TYPES, READ_TYPES,
 from .tool_policies import (
     ToolUsageStore, cap_results, check_limits, clean_limits, clean_output, normalize_display, render_template, summary_for_llm, total_text,
 )
+from clasificacion_langchain.persistence import dbapi
 
 logger = logging.getLogger(__name__)
 
@@ -278,7 +279,7 @@ class SqlitePendingActionStore:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_pending_session ON agent_pending_actions (session_key, created_at DESC)")
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=30)
+        conn = dbapi.connect(self.db_path, timeout=30)
         conn.row_factory = sqlite3.Row
         return conn
 

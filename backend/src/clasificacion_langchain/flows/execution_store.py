@@ -20,6 +20,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
+from clasificacion_langchain.persistence import dbapi
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +117,7 @@ class SqliteFlowExecutionStore:
                 conn.execute("ALTER TABLE flow_executions ADD COLUMN conversation_id TEXT")
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=30)
+        conn = dbapi.connect(self.db_path, timeout=30)
         conn.row_factory = sqlite3.Row
         return conn
 

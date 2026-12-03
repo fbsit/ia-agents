@@ -239,9 +239,20 @@ def test_google_oauth_exchange_stores_encrypted_tokens_and_never_exposes_them(en
     assert token_form["code"] == ["code-ok"] and token_form["code_verifier"][0]
     assert view["account_email"] == "ventas@empresa.cl" and view["status"] == "active"
     assert not any("token" in key and key != "has_refresh_token" for key in view)
-    raw_rows = sqlite3.connect(db).execute("SELECT access_token_enc, refresh_token_enc FROM connector_connections").fetchall()
+    from clasificacion_langchain.persistence import dbapi
+
+    raw_conn = dbapi.connect(db)  # SQLite o Postgres segun el modo de la suite
+    raw_rows = raw_conn.execute("SELECT access_token_enc, refresh_token_enc FROM connector_connections").fetchall()
     assert raw_rows and all(value.startswith("v1:") for value in raw_rows[0])
-    dump = "\n".join(sqlite3.connect(db).iterdump())
+    if isinstance(raw_conn, sqlite3.Connection):
+        dump = "\n".join(raw_conn.iterdump())
+    else:
+        dump = "\n".join(
+            str(tuple(row))
+            for table in ("connector_connections", "connector_oauth_pending")
+            for row in raw_conn.execute(f"SELECT * FROM {table}").fetchall()
+        )
+    raw_conn.close()
     assert "ya29.access" not in dump and "1//refresh-secret" not in dump
     # El nonce es de un solo uso.
     with pytest.raises(Exception):
@@ -468,6 +479,7 @@ def _load_app(monkeypatch: pytest.MonkeyPatch, db_path: str):
     run_id = uuid4().hex
     temp_root = tempfile.gettempdir()
     monkeypatch.setenv("AUTH_SECRET_KEY", "test-secret-key")
+    monkeypatch.setenv("AI_ENGINE_ALLOW_UNSIGNED_INTERNAL", "true")  # rutas internas sin firma en tests
     monkeypatch.setenv("CHAT_AUTH_COMPAT_MODE", "false")
     monkeypatch.setenv("AGENTS_KNOWLEDGE_ROOT", f"{temp_root}/clasi_agents_knowledge_{run_id}")
     monkeypatch.setenv("AGENTS_INDEX_ROOT", f"{temp_root}/clasi_agents_index_{run_id}")

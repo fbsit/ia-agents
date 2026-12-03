@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .providers import DEFAULT_VOICE, EDGE_VOICE_IDS
+from clasificacion_langchain.persistence import dbapi
 
 # Rol con el que el agente responde por voz. La voz cambia la FORMA (breve, hablada); el rol, el QUE.
 VOICE_ROLES = {"web_support_seller": "Soporte y venta", "personal_assistant": "Asistente personal", "whatsapp_seller": "Vendedor conversacional"}
@@ -77,7 +78,7 @@ class VoiceSettingsStore:
             )
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=10)
+        conn = dbapi.connect(self.db_path, timeout=10)
         conn.row_factory = sqlite3.Row
         return conn
 
