@@ -1,0 +1,203 @@
+# Stack local completo: Postgres + Redis + S3 (RustFS) + motor Python + worker + Spring + consola.
+#
+#   cp .env.docker.example .env.docker   # completar secretos
+#   docker compose --env-file .env.docker up -d --build
+#
+# Consola http://localhost:3000 · Spring http://localhost:8081 · motor http://localhost:8080/docs
+# RustFS consola http://localhost:9001 · Postgres localhost:5432 (bases ai_engine y platform_api)
+name: agentes
+
+x-engine-env: &engine-env
+  PERSISTENCE_BACKEND: postgres
+  POSTGRES_DSN: postgresql://${POSTGRES_USER:-agentes}:${POSTGRES_PASSWORD}@postgres:5432/ai_engine
+  CHAT_AUDIT_BACKEND: postgres
+  REDIS_URL: redis://redis:6379/0
+  CHAT_SESSION_BACKEND: redis
+  AGENT_CHAT_SESSION_BACKEND: redis
+  AGENT_CONVERSATION_STATE_BACKEND: redis
+  EVAL_JOB_QUEUE_BACKEND: redis
+  EVAL_JOB_QUEUE_REDIS_URL: redis://redis:6379/0
+  EVAL_EMBEDDED_WORKER_ENABLED: "false"
+  DOC_STORAGE_BACKEND: ${DOC_STORAGE_BACKEND:-s3}
+  S3_BUCKET: ${S3_BUCKET:-agents-knowledge}
+  S3_PREFIX: ${S3_PREFIX:-agents}
+  S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-}
+  S3_REGION: ${S3_REGION:-us-east-1}
+  S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+  S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+  S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-}
+  # Alias heredados de backend/.env (Railway): vaciarlos para que no apunten a un host viejo.
+  RUSTFS_ENDPOINT: ""
+  RUSTFS_PUBLIC_ENDPOINT: ""
+  RUSTFS_BUCKET: ""
+  RUSTFS_ACCESS_KEY: ""
+  RUSTFS_SECRET_KEY: ""
+  AUTH_SECRET_KEY: ${AUTH_SECRET_KEY:?definir AUTH_SECRET_KEY en .env.docker}
+  AI_ENGINE_SHARED_SECRET: ${AI_ENGINE_SHARED_SECRET:?definir AI_ENGINE_SHARED_SECRET en .env.docker}
+  PUBLIC_WIDGET_SIGNING_SECRET: ${PUBLIC_WIDGET_SIGNING_SECRET:-}
+  SQLITE_DB_PATH: /app/data/local_api.db
+  AGENTS_KNOWLEDGE_ROOT: /app/data/agents_knowledge
+  AGENTS_INDEX_ROOT: /app/data/agents_index
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-agentes}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?definir POSTGRES_PASSWORD en .env.docker}
+      POSTGRES_DB: ai_engine
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/postgres-init.sql:/docker-entrypoint-initdb.d/10-init.sql:ro
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-agentes} -d ai_engine"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # S3 compatible local. En AWS/GCP/Railway basta con apuntar S3_ENDPOINT_URL afuera
+  # (este servicio y s3-init quedan sin uso).
+  s3:
+    image: rustfs/rustfs:1.0.7
+    restart: unless-stopped
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY_ID:-rustfsadmin}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:-rustfsadmin}
+      RUSTFS_CONSOLE_ENABLE: "true"
+    volumes:
+      - s3data:/data
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+
+  s3-init:
+    build: ./backend
+    depends_on:
+      - s3
+    environment:
+      <<: *engine-env
+    restart: "no"
+    command:
+      - python
+      - -c
+      - |
+        import os, time, boto3, botocore
+        if os.environ.get("DOC_STORAGE_BACKEND") != "s3" or not os.environ.get("S3_ENDPOINT_URL"):
+            raise SystemExit(0)
+        s3 = boto3.client("s3", endpoint_url=os.environ["S3_ENDPOINT_URL"], region_name=os.environ.get("S3_REGION") or None,
+                          aws_access_key_id=os.environ["S3_ACCESS_KEY_ID"], aws_secret_access_key=os.environ["S3_SECRET_ACCESS_KEY"],
+                          config=botocore.config.Config(s3={"addressing_style": "path"}))
+        bucket = os.environ["S3_BUCKET"]
+        for attempt in range(30):
+            try:
+                s3.head_bucket(Bucket=bucket); print("bucket ok:", bucket); break
+            except botocore.exceptions.ClientError:
+                s3.create_bucket(Bucket=bucket); print("bucket creado:", bucket); break
+            except botocore.exceptions.EndpointConnectionError:
+                time.sleep(2)
+        else:
+            raise SystemExit("S3 no respondio")
+
+  ai-engine:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      s3-init:
+        condition: service_completed_successfully
+    env_file:
+      - path: ./backend/.env
+        required: false
+    environment:
+      <<: *engine-env
+    volumes:
+      - enginedata:/app/data
+    ports:
+      - "${AI_ENGINE_PORT:-8080}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  eval-worker:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      ai-engine:
+        condition: service_healthy
+    command: ["python", "-m", "clasificacion_langchain.cli.evaluation_worker"]
+    env_file:
+      - path: ./backend/.env
+        required: false
+    environment:
+      <<: *engine-env
+      PYTHONPATH: /app/src
+    volumes:
+      - enginedata:/app/data
+
+  platform-api:
+    build: ./platform-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ai-engine:
+        condition: service_healthy
+    environment:
+      PLATFORM_API_DB_URL: jdbc:postgresql://postgres:5432/platform_api
+      PLATFORM_API_DB_DRIVER: org.postgresql.Driver
+      PLATFORM_API_DB_USERNAME: ${POSTGRES_USER:-agentes}
+      PLATFORM_API_DB_PASSWORD: ${POSTGRES_PASSWORD}
+      APP_AUTH_JWT_SECRET: ${APP_AUTH_JWT_SECRET:?definir APP_AUTH_JWT_SECRET en .env.docker}
+      AI_ENGINE_BASE_URL: http://ai-engine:8000
+      AI_ENGINE_PUBLIC_BASE_URL: http://localhost:${AI_ENGINE_PORT:-8080}
+      AI_ENGINE_SHARED_SECRET: ${AI_ENGINE_SHARED_SECRET}
+      PLATFORM_INTERNAL_SERVICE_TOKEN: ${PLATFORM_INTERNAL_SERVICE_TOKEN:-}
+      OAUTH_STATE_SECRET: ${OAUTH_STATE_SECRET:-}
+      OAUTH_REDIRECT_BASE: http://localhost:${PLATFORM_API_PORT:-8081}
+      CONSOLE_BASE_URL: http://localhost:${CONSOLE_PORT:-3000}
+      APP_CORS_ALLOWED_ORIGINS: http://localhost:${CONSOLE_PORT:-3000}
+    ports:
+      - "${PLATFORM_API_PORT:-8081}:8081"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8081' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  console:
+    build:
+      context: ./frontend
+      dockerfile: ../deploy/frontend.Dockerfile
+      args:
+        NEXT_PUBLIC_PLATFORM_API_BASE_URL: http://localhost:${PLATFORM_API_PORT:-8081}
+    restart: unless-stopped
+    depends_on:
+      - platform-api
+    ports:
+      - "${CONSOLE_PORT:-3000}:3000"
+
+volumes:
+  pgdata:
+  redisdata:
+  s3data:
+  enginedata:

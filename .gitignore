@@ -39,3 +39,6 @@ platform-api/.env
 # Material descartado pendiente de borrar y binarios de herramientas locales
 /_to_delete/
 /tools/cloudflared.exe
+
+# Stack Docker local: secretos generados (plantilla en .env.docker.example)
+/.env.docker
