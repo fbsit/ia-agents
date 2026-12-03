@@ -38,6 +38,7 @@ x-engine-env: &engine-env
   # Clave de cifrado de tokens de conectores/WhatsApp. Vacia = se genera en el volumen
   # (perderla deja ilegibles los tokens guardados).
   CONNECTIONS_ENCRYPTION_KEY: ${CONNECTIONS_ENCRYPTION_KEY:-}
+  LLM_PLATFORM_KEY_FALLBACK: ${LLM_PLATFORM_KEY_FALLBACK:-false}
   SQLITE_DB_PATH: /app/data/local_api.db
   AGENTS_KNOWLEDGE_ROOT: /app/data/agents_knowledge
   AGENTS_INDEX_ROOT: /app/data/agents_index

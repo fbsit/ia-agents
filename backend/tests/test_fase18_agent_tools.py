@@ -147,9 +147,11 @@ def _llm(ctx, monkeypatch, script, provider="openai") -> FakeLLM:
     llm = FakeLLM(script)
     if provider == "openai":
         monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+        monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
     else:
         monkeypatch.delenv("OPENAI_API_KEY", raising=False)
         monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+        monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
     ctx["runtime"].agent_service.tool_llm_transport = llm.transport()
     return llm
 

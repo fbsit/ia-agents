@@ -269,7 +269,7 @@ def build_memory_service(container: RuntimeContainer) -> Any:
     def embedder_factory(company_id: str):
         if os.getenv("MEMORY_EMBEDDINGS", "auto").strip().lower() in {"0", "off", "false"} or broken.get(company_id, 0) > _time.time():
             return None
-        key = agent_service._tenant_openai_api_key(company_id) or os.getenv("OPENAI_API_KEY", "")
+        key = agent_service._tenant_openai_api_key(company_id) or ""
         if not key:
             return None
         model = os.getenv("MEMORY_EMBEDDING_MODEL", "text-embedding-3-small")

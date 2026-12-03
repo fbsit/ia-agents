@@ -7,6 +7,7 @@ import urllib.request
 from typing import Any
 
 from clasificacion_langchain.analytics.llm_usage import record_llm_result
+from clasificacion_langchain.settings.llm_keys import env_key
 
 
 def call_openai_json(
@@ -15,7 +16,7 @@ def call_openai_json(
     temperature: float,
     timeout_seconds: int,
 ) -> dict[str, Any] | None:
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    api_key = env_key("openai")
     if not api_key:
         return None
 

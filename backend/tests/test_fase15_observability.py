@@ -308,6 +308,7 @@ def test_e2e_chat_with_llm_records_provider_usage(monkeypatch: pytest.MonkeyPatc
     db_path = _tmp_db()
     client = _load_app(monkeypatch, db_path)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "k-test")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
     monkeypatch.setenv("RAG_GENERATION_PROVIDER", "anthropic")
     from clasificacion_langchain.rag import generation
 

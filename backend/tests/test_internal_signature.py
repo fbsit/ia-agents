@@ -44,3 +44,11 @@ def test_with_secret_requires_valid_signature(monkeypatch: pytest.MonkeyPatch) -
         validate_internal_signature("empresa-a", "org-a", "user-1", "req-1", "firma-falsa", timestamp)
     assert exc.value.status_code == 401
     validate_internal_signature("empresa-a", "org-a", "user-1", "req-1", _sign("s3cr3t", timestamp), timestamp)
+
+
+def test_media_transcription_route_requires_gateway_signature() -> None:
+    # Transcribir gasta la clave LLM: la ruta debe pasar por la firma del gateway como las demas internas.
+    from clasificacion_langchain.api.routes.internal import internal_context, router
+
+    route = next(r for r in router.routes if getattr(r, "path", "").endswith("/media/transcriptions"))
+    assert internal_context in [dep.call for dep in route.dependant.dependencies]

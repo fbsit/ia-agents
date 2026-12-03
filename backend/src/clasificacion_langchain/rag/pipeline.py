@@ -24,6 +24,7 @@ from clasificacion_langchain.rag.vector_index import TfidfVectorIndex
 from clasificacion_langchain.settings.service import TenantLlmSettingsService
 from clasificacion_langchain.settings.sqlite_store import SQLiteTenantLlmSettingsStore
 from clasificacion_langchain.settings.service import TenantLlmSettingsStore
+from clasificacion_langchain.settings.llm_keys import env_key
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +65,7 @@ class RAGPipeline:
         openai_api_key: str | None = None,
         anthropic_api_key: str | None = None,
     ) -> "RAGPipeline":
-        index = load_index(index_path)
+        index = load_index(index_path, api_key=openai_api_key)
         generator: AnswerGenerator
         remote_generator = build_remote_generator(
             model=openai_model,
@@ -252,7 +253,7 @@ def build_and_save_index(
     auto_requested = requested_backend == "auto"
     selected_backend = requested_backend
     if selected_backend == "auto":
-        key_available = bool(openai_api_key or os.getenv("OPENAI_API_KEY", ""))
+        key_available = bool(openai_api_key or env_key("openai"))
         selected_backend = "dense_openai" if key_available else "tfidf"
 
     documents = load_company_documents(knowledge_dir)

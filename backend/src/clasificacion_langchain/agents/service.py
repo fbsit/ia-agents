@@ -22,6 +22,7 @@ from clasificacion_langchain.agents.repository import (
 from clasificacion_langchain.analytics.chat_audit import ChatAuditRecord, ChatAuditService
 from clasificacion_langchain.analytics.chat_telemetry import ChatTelemetryService, ChatTurnTelemetry
 from clasificacion_langchain.analytics.llm_usage import TurnUsage, retrieval_timer, turn_usage
+from clasificacion_langchain.settings.llm_keys import resolve_api_key, tenant_scope
 from clasificacion_langchain.agents.document_storage import (
     DocumentStorage,
     build_document_storage_from_env,
@@ -832,6 +833,10 @@ class AgentService:
         return normalized
 
     def run_evaluation(self, agent: AgentRecord, sample_size: int | None = None) -> dict[str, object]:
+        with tenant_scope(agent.company_id):
+            return self._run_evaluation(agent, sample_size)
+
+    def _run_evaluation(self, agent: AgentRecord, sample_size: int | None = None) -> dict[str, object]:
         dataset = self.get_evaluation_dataset(agent)
         if not dataset:
             raise AgentValidationError("No hay dataset de evaluacion para este agente")
@@ -899,6 +904,7 @@ class AgentService:
 
             if judge_enabled:
                 semantic_score = self._semantic_case_score(
+                    company_id=agent.company_id,
                     question=question,
                     expected_answer=expected_answer,
                     actual_answer=response.answer,
@@ -1081,11 +1087,12 @@ class AgentService:
 
     def _semantic_case_score(
         self,
+        company_id: str,
         question: str,
         expected_answer: str,
         actual_answer: str,
     ) -> float | None:
-        api_key = self._resolve_eval_judge_api_key()
+        api_key = self._resolve_eval_judge_api_key(company_id)
         if not api_key:
             return None
 
@@ -1145,13 +1152,12 @@ class AgentService:
             return None
         return max(0.0, min(1.0, numeric))
 
-    @staticmethod
-    def _resolve_eval_judge_api_key() -> str | None:
+    def _resolve_eval_judge_api_key(self, company_id: str) -> str | None:
+        # EVAL_JUDGE_OPENAI_API_KEY es una clave dedicada que el operador asigna a proposito al juez.
         key = os.getenv("EVAL_JUDGE_OPENAI_API_KEY", "").strip()
         if key:
             return key
-        fallback = os.getenv("OPENAI_API_KEY", "").strip()
-        return fallback or None
+        return self._tenant_openai_api_key(company_id)
 
     def read_document_text(self, agent: AgentRecord, document_id: str) -> tuple[AgentDocumentRecord, str]:
         documents = self.repository.list_documents(agent.agent_id)
@@ -1440,6 +1446,11 @@ class AgentService:
         )
 
     def rebuild_index(self, agent: AgentRecord) -> IndexBuildResult:
+        # Embeddings del indice dentro del scope del tenant: sin clave propia (ni permiso de plataforma) no usa la del entorno.
+        with tenant_scope(agent.company_id):
+            return self._rebuild_index(agent)
+
+    def _rebuild_index(self, agent: AgentRecord) -> IndexBuildResult:
         openai_api_key = self._tenant_openai_api_key(agent.company_id)
         logger.info(
             "agent_index_rebuild_start agent_id=%s company_id=%s backend=%s",
@@ -1460,7 +1471,7 @@ class AgentService:
             auto_requested = requested_backend == "auto"
             selected_backend = requested_backend
             if selected_backend == "auto":
-                key_available = bool(openai_api_key or os.getenv("OPENAI_API_KEY", ""))
+                key_available = bool(openai_api_key)
                 selected_backend = "dense_openai" if key_available else "tfidf"
 
             if selected_backend == "hybrid":
@@ -1571,7 +1582,7 @@ class AgentService:
         """
         started_at = time.perf_counter()
         memory_ctx = self._memory_prepare(agent=agent, session_id=(session_id or "").strip(), subject=subject, channel=channel, message=message)
-        with turn_usage() as usage:
+        with turn_usage() as usage, tenant_scope(company_id):
             try:
                 answer = self._chat_inner(
                     agent=agent,
@@ -2036,8 +2047,8 @@ class AgentService:
                      anthropic_api_key: str | None, *, max_tokens: int | None = None, timeout: float = 60.0):
         from clasificacion_langchain.agents.tool_agent import AnthropicToolClient, OpenAIToolClient
 
-        openai_key = openai_api_key or os.getenv("OPENAI_API_KEY", "")
-        anthropic_key = anthropic_api_key or os.getenv("ANTHROPIC_API_KEY", "")
+        openai_key = openai_api_key or ""
+        anthropic_key = anthropic_api_key or ""
         provider = (provider or "auto").lower()
         if provider == "anthropic" or (provider == "auto" and not openai_key):
             if anthropic_key:
@@ -2060,8 +2071,8 @@ class AgentService:
         from clasificacion_langchain.agents.tool_agent import AnthropicToolClient, OpenAIToolClient
 
         company_id = agent.company_id
-        openai_key = self._tenant_openai_api_key(company_id) or os.getenv("OPENAI_API_KEY", "")
-        anthropic_key = self._tenant_anthropic_api_key(company_id) or os.getenv("ANTHROPIC_API_KEY", "")
+        openai_key = self._tenant_openai_api_key(company_id) or ""
+        anthropic_key = self._tenant_anthropic_api_key(company_id) or ""
         clients: list[Any] = []
         seen: set[tuple[str, str]] = set()
 
@@ -2110,7 +2121,8 @@ class AgentService:
         chunks: list = []
         try:
             if self.ensure_index_local(agent):
-                pipeline = RAGPipeline.from_artifact(index_path=agent.index_path, use_openai=False)
+                pipeline = RAGPipeline.from_artifact(index_path=agent.index_path, use_openai=False,
+                                                      openai_api_key=self._tenant_openai_api_key(company_id))
                 with retrieval_timer():
                     chunks = pipeline.index.search(query=message, company_id=company_id, top_k=top_k, min_score=self._rag_min_score())
         except Exception as exc:  # noqa: BLE001 - sin contexto RAG las herramientas siguen disponibles
@@ -2203,7 +2215,7 @@ class AgentService:
         """Confirmar / cancelar desde la UI (playground o widget): queda en telemetria, auditoria y memoria."""
         label = "Confirmar accion" if decision == "confirm" else "Cancelar accion"
         started_at = time.perf_counter()
-        with turn_usage() as usage:
+        with turn_usage() as usage, tenant_scope(agent.company_id):
             answer = self.resolve_action(agent=agent, action_id=action_id, session_id=session_id, decision=decision, edits=edits)
             self._record_turn_telemetry(agent=agent, company_id=agent.company_id, session_id=session_id, channel=channel, origin="agent_action",
                                         top_k=0, started_at=started_at, usage=usage, answer=answer, error=None)
@@ -3007,16 +3019,17 @@ class AgentService:
         return max(0.0, min(1.0, parsed))
 
     def _tenant_openai_api_key(self, company_id: str) -> str | None:
+        """Clave OpenAI efectiva del tenant: la suya o la de la plataforma si LLM_PLATFORM_KEY_FALLBACK lo permite."""
         if self.llm_settings_service is None:
-            return None
+            return resolve_api_key("openai", None, company_id)
         settings = self.llm_settings_service.get(company_id)
-        return settings.openai_api_key or None
+        return resolve_api_key("openai", settings.openai_api_key, company_id)
 
     def _tenant_anthropic_api_key(self, company_id: str) -> str | None:
         if self.llm_settings_service is None:
-            return None
+            return resolve_api_key("anthropic", None, company_id)
         settings = self.llm_settings_service.get(company_id)
-        return settings.anthropic_api_key or None
+        return resolve_api_key("anthropic", settings.anthropic_api_key, company_id)
 
     def _resolve_generation_provider(
         self,

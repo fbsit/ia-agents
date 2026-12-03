@@ -15,6 +15,7 @@ from typing import Any, Callable
 
 from . import providers
 from .settings import VOICE_ROLES, VoiceSettingsStore
+from clasificacion_langchain.settings.llm_keys import tenant_scope
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +77,8 @@ class VoiceService:
         audio = self.decode_audio(audio_base64)
         started = time.perf_counter()
         try:
-            text, provider = providers.transcribe(audio, mime_type or "audio/wav", self.api_key_for(agent.company_id))
+            with tenant_scope(agent.company_id):
+                text, provider = providers.transcribe(audio, mime_type or "audio/wav", self.api_key_for(agent.company_id))
         except providers.VoiceProviderError as exc:
             raise VoiceError(str(exc), status_code=502) from exc
         return {"text": text, "provider": provider, "ms": _ms(started)}
@@ -88,8 +90,9 @@ class VoiceService:
             raise VoiceError("No hay texto para leer")
         started = time.perf_counter()
         try:
-            audio = providers.synthesize(spoken, voice or config["voice"], config["rate"] if rate is None else int(rate),
-                                         self.api_key_for(agent.company_id))
+            with tenant_scope(agent.company_id):
+                audio = providers.synthesize(spoken, voice or config["voice"], config["rate"] if rate is None else int(rate),
+                                             self.api_key_for(agent.company_id))
         except providers.VoiceProviderError as exc:
             raise VoiceError(str(exc), status_code=502) from exc
         return {"spoken_text": spoken, "audio_base64": base64.b64encode(audio.data).decode("ascii"), "mime_type": audio.mime_type,

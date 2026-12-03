@@ -136,8 +136,8 @@ def build_judge_for_agent(agent_service: Any, agent: Any) -> LlmJudge:
     """Resuelve proveedor, modelo y claves igual que el chat del agente."""
     company_id = agent.company_id
     provider = agent_service._resolve_generation_provider(agent=agent, company_id=company_id, provider_override=None)
-    openai_key = agent_service._tenant_openai_api_key(company_id) or os.getenv("OPENAI_API_KEY", "").strip() or None
-    anthropic_key = agent_service._tenant_anthropic_api_key(company_id) or os.getenv("ANTHROPIC_API_KEY", "").strip() or None
+    openai_key = agent_service._tenant_openai_api_key(company_id) or None
+    anthropic_key = agent_service._tenant_anthropic_api_key(company_id) or None
     openai_model = agent_service._resolve_openai_model(
         company_id=company_id, model_override=None, agent_openai_model=agent.openai_model or ""
     )

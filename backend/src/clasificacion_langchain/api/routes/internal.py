@@ -617,7 +617,12 @@ def internal_feedback_summary(
 
 
 @router.post("/media/transcriptions", response_model=MediaTranscriptionPayload)
-def internal_media_transcriptions(payload: MediaTranscriptionRequestPayload) -> MediaTranscriptionPayload:
+def internal_media_transcriptions(
+    payload: MediaTranscriptionRequestPayload,
+    request: Request,
+    context: tuple[str, str, str, str] = Depends(internal_context),
+) -> MediaTranscriptionPayload:
+    company_id = context[0]
     try:
         audio_bytes = base64.b64decode(payload.content_base64)
     except Exception as exc:  # noqa: BLE001
@@ -627,6 +632,7 @@ def internal_media_transcriptions(payload: MediaTranscriptionRequestPayload) -> 
         filename=payload.filename,
         mime_type=payload.mime_type,
         language_hint=payload.language_hint,
+        api_key=get_runtime(request).agent_service._tenant_openai_api_key(company_id),  # noqa: SLF001 - mismo resolver que el chat
     )
 
 

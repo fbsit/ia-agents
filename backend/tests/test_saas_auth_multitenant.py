@@ -477,6 +477,7 @@ def test_agents_dashboard_flow_create_upload_index_and_chat(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
 
     def _raise_openai_quota_error(_self, _messages):
         raise RuntimeError("Error HTTP de OpenAI: insufficient_quota")
@@ -897,6 +898,7 @@ def test_agents_chat_without_docs_can_answer_general_with_llm(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
 
     def _mock_openai_general_answer(_self, _messages):
         return (
@@ -961,6 +963,7 @@ def test_agents_chat_with_docs_but_no_retrieval_falls_back_to_general_llm(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
     monkeypatch.setenv("AGENT_RAG_MIN_SCORE", "0.95")
 
     def _mock_openai_general_answer(_self, _messages):
@@ -1043,6 +1046,7 @@ def test_agents_chat_ignores_stale_index_when_documents_were_removed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
 
     def _mock_openai_general_answer(_self, _messages):
         return "Respuesta general: esto sale de LLM cuando no hay evidencia valida en documentos."
@@ -1185,6 +1189,7 @@ def test_agents_chat_company_specific_without_docs_abstains_even_with_llm(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
 
     def _should_not_call_openai(_self, _messages):
         raise AssertionError("OpenAI no deberia ejecutarse para consulta company-specific sin docs")
@@ -1245,6 +1250,7 @@ def test_agents_chat_without_index_falls_back_when_openai_generation_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
 
     def _raise_openai_quota_error(_self, _messages):
         raise RuntimeError("Error HTTP de OpenAI: insufficient_quota")
@@ -1315,6 +1321,7 @@ def test_rebuild_index_auto_falls_back_to_tfidf_when_dense_openai_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
 
     def _raise_quota_error(_self, _texts):
         raise RuntimeError("Error HTTP de OpenAI embeddings: insufficient_quota")
@@ -1377,6 +1384,7 @@ def test_rebuild_index_dense_openai_returns_503_when_openai_quota_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
 
     def _raise_quota_error(_self, _texts):
         raise RuntimeError("Error HTTP de OpenAI embeddings: insufficient_quota")
@@ -1441,6 +1449,7 @@ def test_agents_chat_supports_claude_generation_provider(
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.setenv("RAG_GENERATION_PROVIDER", "anthropic")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-anthropic-key")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
 
     _module, client = _load_api(monkeypatch, compat_mode="false")
     from clasificacion_langchain.rag.generation import AnthropicAnswerGenerator
@@ -1516,6 +1525,7 @@ def test_agents_chat_allows_provider_and_model_override_from_payload(
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.setenv("RAG_GENERATION_PROVIDER", "auto")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-anthropic-key")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
 
     _module, client = _load_api(monkeypatch, compat_mode="false")
     from clasificacion_langchain.rag.generation import AnthropicAnswerGenerator
@@ -1637,6 +1647,7 @@ def test_tenant_default_provider_and_model_override_agent_defaults(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
 
     def _mock_openai_completion(self, _messages):
         return f"Modelo activo: {self.model}"
@@ -1708,6 +1719,7 @@ def test_orchestrator_can_use_llm_intent_classifier_for_routing(
 ) -> None:
     monkeypatch.setenv("AGENT_ORCHESTRATOR_USE_LLM", "true")
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
 
     module, client = _load_api(monkeypatch, compat_mode="true")
 

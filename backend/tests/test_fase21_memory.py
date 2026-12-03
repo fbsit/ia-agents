@@ -107,6 +107,7 @@ def env(monkeypatch: pytest.MonkeyPatch):
     runtime = client.app.state.runtime
     monkeypatch.delenv("REDIS_URL", raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
     memory = runtime.memory_service
     memory.sync, memory._pool = True, None
     memory.clock = lambda: NOW

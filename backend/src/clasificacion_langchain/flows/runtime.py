@@ -7,6 +7,7 @@ import os
 from typing import Any
 
 from .engine import FlowServices
+from clasificacion_langchain.settings.llm_keys import tenant_scope
 
 
 class FlowRuntimeError(ValueError):
@@ -97,17 +98,19 @@ def build_flow_services(
         openai_key = agent_service._tenant_openai_api_key(company_id)  # noqa: SLF001 - mismo resolver que el chat
         anthropic_key = agent_service._tenant_anthropic_api_key(company_id)  # noqa: SLF001
         model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
-        generator = build_remote_generator(
-            model=model,
-            generation_provider=os.getenv("RAG_GENERATION_PROVIDER", "auto"),
-            openai_api_key=openai_key,
-            anthropic_api_key=anthropic_key,
-        )
+        with tenant_scope(company_id):
+            generator = build_remote_generator(
+                model=model,
+                generation_provider=os.getenv("RAG_GENERATION_PROVIDER", "auto"),
+                openai_api_key=openai_key,
+                anthropic_api_key=anthropic_key,
+            )
         if generator is None:
             from .nodes import NodeError
 
             raise NodeError("No hay proveedor LLM configurado para el tenant", retryable=False)
-        text = generator.generate(query=prompt, chunks=[])
+        with tenant_scope(company_id):
+            text = generator.generate(query=prompt, chunks=[])
         return {"text": text, "provider": type(generator).__name__.replace("AnswerGenerator", "").lower(), "model": getattr(generator, "model", None)}
 
     return FlowServices(

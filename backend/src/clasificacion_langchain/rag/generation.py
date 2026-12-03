@@ -14,6 +14,7 @@ from langchain_core.runnables import RunnableLambda
 
 from clasificacion_langchain.analytics.llm_usage import record_llm_failure, record_llm_result
 from clasificacion_langchain.rag.schemas import RetrievedChunk
+from clasificacion_langchain.settings.llm_keys import env_key
 
 
 def _normalize_text(text: str) -> str:
@@ -345,7 +346,7 @@ class OpenAIAnswerGenerator:
     _answer_chain: object | None = field(default=None, init=False, repr=False)
 
     def _api_key(self) -> str:
-        token = self.api_key or os.getenv("OPENAI_API_KEY", "")
+        token = self.api_key or env_key("openai")
         if not token:
             raise ValueError(
                 "OPENAI_API_KEY no esta configurada. "
@@ -534,7 +535,7 @@ class AnthropicAnswerGenerator:
     api_key: str | None = None
 
     def _api_key(self) -> str:
-        token = self.api_key or os.getenv("ANTHROPIC_API_KEY", "")
+        token = self.api_key or env_key("anthropic")
         if not token:
             raise ValueError(
                 "ANTHROPIC_API_KEY no esta configurada. "
@@ -666,8 +667,8 @@ def build_remote_generator(
     anthropic_api_key: str | None = None,
 ) -> AnswerGenerator | None:
     provider = normalize_generation_provider(generation_provider)
-    effective_openai_key = openai_api_key or os.getenv("OPENAI_API_KEY", "")
-    effective_anthropic_key = anthropic_api_key or os.getenv("ANTHROPIC_API_KEY", "")
+    effective_openai_key = openai_api_key or env_key("openai")
+    effective_anthropic_key = anthropic_api_key or env_key("anthropic")
     openai_available = bool(effective_openai_key)
     anthropic_available = bool(effective_anthropic_key)
 

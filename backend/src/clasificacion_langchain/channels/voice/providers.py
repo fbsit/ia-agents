@@ -24,6 +24,8 @@ from typing import Callable
 
 import httpx
 
+from clasificacion_langchain.settings.llm_keys import env_key
+
 logger = logging.getLogger(__name__)
 
 OPENAI_URL = "https://api.openai.com/v1"
@@ -65,7 +67,7 @@ def _model_denied(response: httpx.Response) -> bool:
 
 
 def stt_openai(audio: bytes, mime_type: str, api_key: str | None) -> str:
-    key = api_key or _env("OPENAI_API_KEY")
+    key = api_key or env_key("openai")
     if not key:
         raise ProviderNotReady("sin OPENAI_API_KEY")
     extension = {"audio/wav": "wav", "audio/x-wav": "wav", "audio/webm": "webm", "audio/ogg": "ogg", "audio/mpeg": "mp3",
@@ -231,7 +233,7 @@ def tts_edge(text: str, voice: str, rate: int, api_key: str | None) -> SpeechAud
 
 
 def tts_openai(text: str, voice: str, rate: int, api_key: str | None) -> SpeechAudio:
-    key = api_key or _env("OPENAI_API_KEY")
+    key = api_key or env_key("openai")
     if not key:
         raise ProviderNotReady("sin OPENAI_API_KEY")
     gender = next((option.gender for option in EDGE_VOICES if option.id == voice), "masculina")
