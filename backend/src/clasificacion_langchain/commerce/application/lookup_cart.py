@@ -11,6 +11,7 @@ from clasificacion_langchain.commerce.domain.cart_snapshot import (
 )
 from clasificacion_langchain.commerce.domain.commands import CheckoutCommand
 from clasificacion_langchain.commerce.application.extractors import (
+    extract_widget_cart_requests as _extract_widget_cart_requests_shared,
     extract_widget_remove_from_cart,
     extract_widget_set_cart_quantity,
     is_remove_from_cart_message,
@@ -118,27 +119,8 @@ def _match_cart_item(items: list[dict[str, Any]], product_query: str) -> dict[st
 
 
 def _extract_widget_cart_requests(message: str) -> list[dict[str, Any]]:
-    normalized = normalize_text(message)
-    if not normalized or not has_explicit_add_to_cart_intent(message):
-        return []
-    segments = [part.strip() for part in re.split(r"\s+(?:y|e|ademas|tambien)\s+", normalized) if part.strip()]
-    requests: list[dict[str, Any]] = []
-    for segment in segments:
-        cleaned = re.sub(
-            r"\b(?:agrega|agregame|agregar|suma|sumame|sumar|pon|poneme|poner|mete|meteme|anade|llevo|quiero|porfa|por favor|al|carrito|el|la|los|las)\b",
-            " ",
-            segment,
-            flags=re.IGNORECASE,
-        )
-        cleaned = re.sub(r"\s+", " ", cleaned).strip()
-        if not cleaned:
-            continue
-        quantity = parse_quantity(segment)
-        product_query = re.sub(r"^\d+\s+", "", cleaned).strip()
-        product_query = re.sub(r"^(un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\s+", "", product_query).strip()
-        if product_query:
-            requests.append({"quantity": quantity, "product_query": product_query})
-    return requests
+    # Una sola implementacion (antes habia una copia aca que divergia de extractors).
+    return _extract_widget_cart_requests_shared(message)
 
 
 def _selected_product_requests_from_workflow_state(workflow_state: dict[str, str] | None) -> list[dict[str, Any]]:

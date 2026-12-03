@@ -9,7 +9,6 @@ import threading
 import time
 from pathlib import Path
 
-from dotenv import load_dotenv
 from fastapi import HTTPException, Request
 from starlette.datastructures import Headers
 
@@ -26,7 +25,9 @@ _clubhx_tools_signature: tuple[str, str, str, int] | None = None
 
 
 def configure_agent_usage_logging() -> None:
-    load_dotenv()
+    from clasificacion_langchain.runtime.builders import load_local_dotenv
+
+    load_local_dotenv()
     raw_path = os.getenv("AGENT_USAGE_LOG_PATH", "logs/agent_usage.log").strip()
     if not raw_path:
         return

@@ -87,6 +87,13 @@ def has_explicit_add_to_cart_intent(message: str) -> bool:
         return False
     if is_implicit_add_to_cart_message(message):
         return True
+    # "quiero" solo es pedido con cantidad + producto ("quiero 2 milo"); "quiero saber..." no.
+    if re.search(
+        r"\bquiero\s+(?:\d+|un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\s+[a-z]",
+        normalized,
+        flags=re.IGNORECASE,
+    ):
+        return True
     return bool(
         re.search(
             r"\b(?:agrega|agregame|agregar|suma|sumame|sumar|pon|poneme|poner|mete|meteme|anade|añade|llevo|dame|damelo|dejame|mejor|cambia|cambialo)\b",

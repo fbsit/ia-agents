@@ -416,13 +416,17 @@ def extract_widget_cart_requests(message: str) -> list[dict[str, Any]]:
     segments = [part.strip() for part in re.split(r"\s+(?:y|e|ademas|tambien)\s+", normalized) if part.strip()]
     requests: list[dict[str, Any]] = []
     for segment in segments:
-        has_add_verb = bool(
-            re.search(
-                r"\b(?:agrega|agregame|agregar|suma|sumame|sumar|pon|poneme|poner|mete|meteme|anade|llevo|quiero)\b",
-                segment,
-                flags=re.IGNORECASE,
-            )
-        )
+        verb_match = None
+        for verb_match in re.finditer(
+            r"\b(?:agrega|agregame|agregar|suma|sumame|sumar|pon|poneme|poner|mete|meteme|anade|llevo|quiero)\b",
+            segment,
+            flags=re.IGNORECASE,
+        ):
+            pass
+        has_add_verb = verb_match is not None
+        if verb_match is not None:
+            # Lo que va antes del verbo ("osea", "bueno", "entonces") no es parte del producto.
+            segment = segment[verb_match.start():]
         cleaned = re.sub(
             r"\b(?:agrega|agregame|agregar|suma|sumame|sumar|pon|poneme|poner|mete|meteme|anade|llevo|quiero|porfa|por favor|al|carrito|el|la|los|las)\b",
             " ",

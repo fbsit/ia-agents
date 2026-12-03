@@ -27,7 +27,17 @@ from clasificacion_langchain.settings.sqlite_store import SQLiteTenantLlmSetting
 from clasificacion_langchain.tenancy.service import TenancyService
 
 
-load_dotenv()
+def load_local_dotenv() -> None:
+    """Carga backend/.env en desarrollo. Nunca bajo pytest: los tests no deben usar las claves
+    reales de quien los corre (llamaban a OpenAI con la key del desarrollador)."""
+    import sys
+
+    if "pytest" in sys.modules:
+        return
+    load_dotenv()
+
+
+load_local_dotenv()
 
 logger = logging.getLogger(__name__)
 
