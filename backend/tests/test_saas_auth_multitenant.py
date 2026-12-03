@@ -2278,7 +2278,17 @@ def test_public_widget_checkout_auth_flow_uses_otp_tools(monkeypatch: pytest.Mon
                 return {"ok": True, "data": {"ok": True, "status": "verified", "verified": True}}
             raise AssertionError(f"Unexpected tool: {tool}")
 
-    monkeypatch.setattr(module, "_get_clubhx_tools_client", lambda: FakeToolsClient())
+    # Fase 22: el chat del agente obtiene el proveedor por la conexion de tienda del tenant
+    # (CommerceService.factory), no por el cliente global de ClubHx.
+    from clasificacion_langchain.commerce.infrastructure.provider_factory import ResolvedProvider
+
+    fake_client = FakeToolsClient()
+    commerce_service = module.agent_service.commerce()  # type: ignore[attr-defined]
+    monkeypatch.setattr(
+        commerce_service.factory,
+        "resolve",
+        lambda *args, **kwargs: ResolvedProvider(provider=fake_client, source="connection", settings={}),
+    )
 
     first = client.post(
         "/public/widget/chat",
@@ -2333,6 +2343,8 @@ def test_public_widget_checkout_auth_flow_uses_otp_tools(monkeypatch: pytest.Mon
     assert calls == [
         ("send_verification_code", {"email": "ehl_piphe3@outlook.com"}),
         ("verify_verification_code", {"email": "ehl_piphe3@outlook.com", "code": "842384"}),
+        # Abre la sesion del cliente en ClubHx para que el pedido quede a su nombre.
+        ("login_with_code", {"email": "ehl_piphe3@outlook.com", "code": "842384"}),
     ]
 
 
@@ -2350,9 +2362,15 @@ def test_payment_options_routes_to_cart_only_on_web(monkeypatch: pytest.MonkeyPa
         },
     )
 
+    shopping_lists: list[list[dict]] = []
+
     class FakeToolsClient:
         def execute_canonical(self, **kwargs):
             raise AssertionError("Web redirect should not call tools")
+
+        def create_shopping_list(self, *, items, source, external_ref):
+            shopping_lists.append(items)
+            return {"public_url": "https://tienda.example/lista/abc123", "totals": {}}
 
     payload = module._resolve_shared_commerce_payload(  # type: ignore[attr-defined]
         company_id="496df3f6-46d4-4929-a352-5135e7ddae6c",
@@ -2369,15 +2387,18 @@ def test_payment_options_routes_to_cart_only_on_web(monkeypatch: pytest.MonkeyPa
             "pending_next_step": "order_confirmation",
             "payment_preference": "mercado pago",
             "customer_authenticated": "true",
+            "cart_snapshot": '[{"product_id": "MILO-400", "name": "Milo", "quantity": 2}]',
         },
     )
 
+    # Web nunca cobra por chat: arma el link real del storefront (nunca un "/cart" relativo).
     assert payload is not None
-    assert payload["redirect_to"] == "/cart"
+    assert payload["redirect_to"] == "https://tienda.example/lista/abc123"
     assert payload["checkout_stage"] == "web_checkout_redirect"
+    assert shopping_lists == [[{"code": "MILO-400", "quantity": 2}]]
 
 
-def test_payment_options_routes_to_order_draft_with_payment_url_on_whatsapp(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_payment_repeat_at_summary_with_payment_url_needs_confirmation_on_whatsapp(monkeypatch: pytest.MonkeyPatch) -> None:
     module, _client = _load_api(monkeypatch, compat_mode="false")
 
     monkeypatch.setattr(
@@ -2433,14 +2454,15 @@ def test_payment_options_routes_to_order_draft_with_payment_url_on_whatsapp(monk
         },
     )
 
+    # Con el resumen pendiente, repetir el medio de pago no crea la orden: hace falta
+    # un "si" explicito (ver test_order_confirmation_creates_order_draft).
     assert payload is not None
-    assert payload.get("redirect_to") == "https://pay.example/link"
-    assert payload.get("checkout_stage") == "completed"
-    assert calls[0][0] == "get_product_availability"
-    assert calls[1][0] == "create_order_draft"
+    assert payload.get("checkout_stage") == "order_summary_pending"
+    assert "Productos: Milo" in payload["answer"]
+    assert all(tool != "create_order_draft" for tool, _ in calls)
 
 
-def test_payment_options_routes_to_order_draft_on_whatsapp(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_payment_repeat_at_summary_needs_confirmation_on_whatsapp(monkeypatch: pytest.MonkeyPatch) -> None:
     module, _client = _load_api(monkeypatch, compat_mode="false")
 
     monkeypatch.setattr(
@@ -2496,10 +2518,12 @@ def test_payment_options_routes_to_order_draft_on_whatsapp(monkeypatch: pytest.M
         },
     )
 
+    # Con el resumen pendiente, repetir el medio de pago no crea la orden: hace falta
+    # un "si" explicito (ver test_order_confirmation_creates_order_draft).
     assert payload is not None
-    assert payload.get("checkout_stage") == "completed"
-    assert calls[0][0] == "get_product_availability"
-    assert calls[1][0] == "create_order_draft"
+    assert payload.get("checkout_stage") == "order_summary_pending"
+    assert "Productos: Milo" in payload["answer"]
+    assert all(tool != "create_order_draft" for tool, _ in calls)
 
 
 def test_payment_options_requires_auth_before_checkout_on_whatsapp(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -140,6 +140,11 @@ def is_workflow_status_question(message: str) -> bool:
             "que sigue",
             "donde quedamos",
             "en que quedamos",
+            "en que iba",
+            "que proceso",
+            "en que proceso",
+            "en que paso",
+            "en que etapa",
         ]
     )
 

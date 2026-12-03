@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -255,6 +256,8 @@ class CheckoutWorkflowResolver:
                 return {
                     "answer": "Perfecto, ya estas autenticado. Ahora dime si prefieres retiro en tienda o despacho.",
                     "intent_label": "checkout_auth_confirmed",
+                    # Sin la hora, la sesion autenticada no vence nunca (el corte de 15 min la usa).
+                    "authenticated_at": datetime.now(UTC).isoformat(),
                     "workflow_stage": "shipping_selection",
                     "checkout_stage": "shipping_method_pending",
                     "pending_next_step": "shipping_selection",

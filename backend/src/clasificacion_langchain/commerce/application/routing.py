@@ -260,10 +260,17 @@ def resolve_shared_commerce_payload(
     process_reminders: Any | None = None,
 ) -> dict[str, Any] | None:
     has_active_workflow = _workflow_state_has_active_checkout(workflow_state)
+    # Saludos y "en que iba mi compra" se resuelven en el camino legacy sin LLM:
+    # el planner del grafo siempre llama al LLM y un "hola" no lo justifica.
     if (
         clubhx_tools_client is None
         or not _is_checkout_langgraph_enabled()
-        or (_is_likely_greeting_message(message) and has_active_workflow)
+        or _is_likely_greeting_message(message)
+        or (
+            _is_workflow_status_question(message)
+            and has_active_workflow
+            and "carrito" not in _normalize_widget_text(message)  # "como va mi carrito" = cart_status del grafo
+        )
     ):
         return resolve_shared_commerce_payload_legacy(
             company_id=company_id,

@@ -6,6 +6,29 @@ from typing import Any
 from clasificacion_langchain.commerce.domain.types import StructuredToolName, STRUCTURED_TOOL_NAMES
 
 
+_NON_PRODUCT_TOOLS = frozenset({
+    "get_order_status",
+    "get_shipping_options",
+    "get_payment_options",
+    "create_payment_link",
+    "create_order",
+    "create_order_draft",
+    "send_verification_code",
+    "verify_verification_code",
+})
+_NON_PRODUCT_INTENTS = frozenset({
+    "payment_options",
+    "shipping_options",
+    "checkout_continue",
+    "create_payment_link",
+    "create_order_draft",
+    "order_status",
+    "checkout_auth_confirmed",
+    "checkout_otp_sent",
+    "checkout_otp_invalid",
+})
+
+
 @dataclass
 class CheckoutCommand:
     intent: str
@@ -57,7 +80,10 @@ def parse_checkout_command(payload: dict[str, Any] | None) -> CheckoutCommand | 
                 parsed_quantity = 0
             if parsed_quantity > 0:
                 quantity = parsed_quantity
-    if not product_queries and query:
+    # El query suelto solo cuenta como producto si el turno es de producto/carrito:
+    # en un turno de pago o despacho ("mercado pago") terminaba como producto del resumen.
+    query_is_product = requested_tool not in _NON_PRODUCT_TOOLS and intent not in _NON_PRODUCT_INTENTS
+    if not product_queries and query and query_is_product:
         product_queries.append(query)
     quantity_only_followup = bool(query and query.isdigit()) or (quantity is not None and not product_queries)
     return CheckoutCommand(
