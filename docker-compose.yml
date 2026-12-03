@@ -35,6 +35,9 @@ x-engine-env: &engine-env
   AUTH_SECRET_KEY: ${AUTH_SECRET_KEY:?definir AUTH_SECRET_KEY en .env.docker}
   AI_ENGINE_SHARED_SECRET: ${AI_ENGINE_SHARED_SECRET:?definir AI_ENGINE_SHARED_SECRET en .env.docker}
   PUBLIC_WIDGET_SIGNING_SECRET: ${PUBLIC_WIDGET_SIGNING_SECRET:-}
+  # Clave de cifrado de tokens de conectores/WhatsApp. Vacia = se genera en el volumen
+  # (perderla deja ilegibles los tokens guardados).
+  CONNECTIONS_ENCRYPTION_KEY: ${CONNECTIONS_ENCRYPTION_KEY:-}
   SQLITE_DB_PATH: /app/data/local_api.db
   AGENTS_KNOWLEDGE_ROOT: /app/data/agents_knowledge
   AGENTS_INDEX_ROOT: /app/data/agents_index

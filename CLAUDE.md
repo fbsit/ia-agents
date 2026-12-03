@@ -68,6 +68,8 @@ cp .env.docker.example .env.docker      # secretos; .env.docker esta en .gitigno
 wsl -d Ubuntu -u root -- sh -c 'cd /mnt/c/Users/Felipe/Desktop/clasificacion-langchain-demo && docker compose --env-file .env.docker up -d --build'
 ```
 
+Migrar una instalacion SQLite existente: `python -m clasificacion_langchain.cli.migrate_sqlite_to_postgres --sqlite <db> --dsn <postgres> --create-missing` (una vez por base: motor y Spring; para el motor agregar `--documents-root`, `--artifacts-root`, `--knowledge-root /app/data/agents_knowledge --index-root /app/data/agents_index`, y despues reconstruir indices). No pisa filas existentes; se puede re-ejecutar. La clave de cifrado de conectores (`data/connections.key`) va en `CONNECTIONS_ENCRYPTION_KEY`.
+
 El motor tambien lee `backend/.env` (claves de proveedores); lo de `.env.docker` y el bloque `environment` del compose tienen prioridad. `backend/docker-compose.yml` es el compose viejo (SQLite) y queda solo como referencia.
 
 ### platform-api (Spring Boot, JDK 21)
