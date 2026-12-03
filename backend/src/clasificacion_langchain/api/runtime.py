@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import os
+
 from dataclasses import dataclass
+from typing import Any
 
 from clasificacion_langchain.analytics import (
     build_agent_feedback_service_from_env,
@@ -8,6 +11,16 @@ from clasificacion_langchain.analytics import (
     build_retrieval_audit_service_from_env,
 )
 from clasificacion_langchain.analytics.chat_audit import ChatAuditService
+from clasificacion_langchain.analytics.chat_telemetry import (
+    ChatTelemetryService,
+    build_chat_telemetry_service_from_env,
+)
+from clasificacion_langchain.connectors.service import ConnectionService, build_connection_service_from_env
+from clasificacion_langchain.connectors.triggers import TriggerRuntime, build_flow_runner, build_tool_executor
+from clasificacion_langchain.flows.execution_store import (
+    FlowExecutionService,
+    build_flow_execution_service_from_env,
+)
 from clasificacion_langchain.analytics.feedback_audit import AgentFeedbackService
 from clasificacion_langchain.analytics.retrieval_audit import RetrievalAuditService
 from clasificacion_langchain.agents.service import AgentService
@@ -45,6 +58,21 @@ class RuntimeContainer:
     feedback_service: AgentFeedbackService
     evaluation_job_store: EvaluationJobStore
     evaluation_job_queue: EvaluationJobQueue
+    # Telemetria por turno (latencias, modelo/tokens reales) e historial de flujos.
+    # Con default para no romper a quien construya el contenedor a mano.
+    telemetry_service: ChatTelemetryService | None = None
+    flow_execution_service: FlowExecutionService | None = None
+    # Fase 16: conexiones Gmail/Slack por tenant y disparadores por evento.
+    connection_service: ConnectionService | None = None
+    trigger_runtime: TriggerRuntime | None = None
+    # Fase 21: memoria por persona y compactacion de conversaciones.
+    memory_service: Any = None
+    # Fase 24: paquetes de skill genericos (backend/skills/).
+    skill_service: Any = None
+    # Fase 25: canal de voz (voz -> chat del agente -> voz).
+    voice_service: Any = None
+    # Fase 26: tareas de codigo delegadas al runner local del dueno.
+    coding_service: Any = None
 
 
 def build_runtime() -> RuntimeContainer:
@@ -60,7 +88,11 @@ def build_runtime() -> RuntimeContainer:
         sqlite_db_path=sqlite_db_path(),
     )
     evaluation_job_queue = build_evaluation_job_queue_from_env()
-    return RuntimeContainer(
+    telemetry_service = build_chat_telemetry_service_from_env(sqlite_db_path())
+    agent_service.telemetry_service = telemetry_service
+    flow_execution_service = build_flow_execution_service_from_env(sqlite_db_path())
+    connection_service = build_connection_service_from_env(sqlite_db_path())
+    container = RuntimeContainer(
         chat_service=chat_service,
         auth_service=auth_service,
         tenancy_service=tenancy_service,
@@ -72,4 +104,227 @@ def build_runtime() -> RuntimeContainer:
         feedback_service=feedback_service,
         evaluation_job_store=evaluation_job_store,
         evaluation_job_queue=evaluation_job_queue,
+        telemetry_service=telemetry_service,
+        flow_execution_service=flow_execution_service,
+        connection_service=connection_service,
     )
+    if connection_service is not None:
+        container.trigger_runtime = TriggerRuntime(connection_service, build_flow_runner(container))
+        # Fase 18: herramientas del agente (flujos como herramienta + acciones de conectores del tenant).
+        try:
+            from clasificacion_langchain.agents.tool_agent import AgentToolkit, ToolAgent, build_pending_store
+            from clasificacion_langchain.agents.tool_policies import ToolUsageStore
+
+            agent_service.tool_agent = ToolAgent(
+                AgentToolkit(connection_service.store, connection_service),
+                build_pending_store(sqlite_db_path()),
+                build_tool_executor(container),
+                usage=ToolUsageStore(sqlite_db_path()),
+            )
+        except Exception as exc:  # noqa: BLE001 - el chat funciona igual sin herramientas
+            import logging
+
+            logging.getLogger(__name__).warning("agent_tools_disabled detail=%s", exc)
+    try:
+        # Fase 22: comercio por proveedor (conexiones de tienda del tenant + flujo de compra en BD).
+        from clasificacion_langchain.commerce.infrastructure.bootstrap import build_commerce_service
+
+        agent_service.commerce_service = build_commerce_service(
+            sqlite_db_path(), cipher=getattr(connection_service, "cipher", None), execution_service=flow_execution_service
+        )
+        if container.trigger_runtime is not None:
+            container.trigger_runtime.commerce_workflows = agent_service.commerce_service.workflows
+    except Exception as exc:  # noqa: BLE001
+        import logging
+
+        logging.getLogger(__name__).warning("commerce_service_disabled detail=%s", exc)
+    try:
+        # Fase 24: WhatsApp como conexion del tenant (+ migracion automatica e idempotente desde whatsapp.config.json).
+        init_whatsapp_connections(container)
+    except Exception as exc:  # noqa: BLE001 - sin conexiones de WhatsApp sigue la configuracion antigua
+        import logging
+
+        logging.getLogger(__name__).warning("whatsapp_connections_disabled detail=%s", exc)
+    try:
+        # Fase 23: libro de uso (billable_events) para medir consumo por tenant / agente / dia.
+        from clasificacion_langchain.usage import UsageLedger, configure as configure_usage
+
+        configure_usage(UsageLedger(sqlite_db_path()))
+    except Exception as exc:  # noqa: BLE001 - sin libro de uso el resto sigue igual
+        import logging
+
+        logging.getLogger(__name__).warning("usage_ledger_disabled detail=%s", exc)
+    try:
+        container.memory_service = build_memory_service(container)
+    except Exception as exc:  # noqa: BLE001 - sin memoria el chat sigue igual
+        import logging
+
+        logging.getLogger(__name__).warning("memory_disabled detail=%s", exc)
+    try:
+        container.voice_service = build_voice_service(container)
+    except Exception as exc:  # noqa: BLE001 - sin voz el chat sigue igual
+        import logging
+
+        logging.getLogger(__name__).warning("voice_disabled detail=%s", exc)
+    try:
+        from clasificacion_langchain.coding import CodingService, CodingStore
+
+        coding_store = CodingStore(sqlite_db_path())
+        coding_store.fail_stale_running(older_than_seconds=1800)
+        container.coding_service = CodingService(coding_store)
+        if container.agent_service.tool_agent is not None:
+            container.agent_service.tool_agent.coding = container.coding_service
+    except Exception as exc:  # noqa: BLE001 - sin tareas de codigo el chat sigue igual
+        import logging
+
+        logging.getLogger(__name__).warning("coding_disabled detail=%s", exc)
+    try:
+        container.skill_service = build_skill_service(container)
+    except Exception as exc:  # noqa: BLE001 - sin skills el chat sigue igual
+        import logging
+
+        logging.getLogger(__name__).warning("skills_disabled detail=%s", exc)
+    return container
+
+
+def build_voice_service(container: RuntimeContainer) -> Any:
+    """Fase 25: proveedores de voz (VOICE_STT / VOICE_TTS), configuracion por agente y rol por agente en el canal voice."""
+    from clasificacion_langchain.agents.role_knowledge import set_role_resolver
+    from clasificacion_langchain.channels.voice import VoiceService, VoiceSettingsStore
+    from clasificacion_langchain.channels.voice.providers import warmup
+
+    agent_service = container.agent_service
+    service = VoiceService(agent_service, VoiceSettingsStore(sqlite_db_path()), api_key_for=agent_service._tenant_openai_api_key)
+    set_role_resolver(service.role_for)
+    warmup()  # carga el modelo chileno en segundo plano si VOICE_STT lo incluye
+    return service
+
+
+def build_skill_service(container: RuntimeContainer) -> Any:
+    """Fase 24: registro de paquetes (backend/skills + SKILLS_DIRS), artefactos (SQLite + disco/S3) y LLM por tier."""
+    from pathlib import Path
+
+    from clasificacion_langchain.skills import LocalArtifactContentStore, S3ArtifactContentStore, SkillArtifactStore, SkillRegistry, SkillService
+
+    agent_service = container.agent_service
+    registry = SkillRegistry.from_env()
+    s3_storage = getattr(getattr(agent_service, "document_storage", None), "s3_storage", None)
+    if os.getenv("DOC_STORAGE_BACKEND", "local").strip().lower() == "s3" and s3_storage is not None:
+        content: Any = S3ArtifactContentStore(s3_storage)
+    else:
+        content = LocalArtifactContentStore(os.getenv("SKILLS_ARTIFACTS_DIR", "").strip() or Path(sqlite_db_path()).parent / "skill_artifacts")
+    artifacts = SkillArtifactStore(sqlite_db_path(), content)
+    artifacts.fail_stale_pending(older_than_seconds=0)  # lo pendiente de un proceso anterior no se va a completar
+
+    def client_factory(agent: Any, model: Any) -> list[Any]:
+        return agent_service.skill_clients_for(agent, tier=model.tier, max_tokens=model.max_output_tokens, timeout=float(model.timeout_seconds))
+
+    service = SkillService(registry, artifacts, client_factory, max_workers=int(os.getenv("SKILLS_MAX_CONCURRENCY", "2") or 2))
+    tool_agent = getattr(agent_service, "tool_agent", None)
+    if tool_agent is not None:
+        tool_agent.skills = service
+        tool_agent.toolkit.skill_keys = registry.keys
+    return service
+
+
+def init_whatsapp_connections(container: RuntimeContainer) -> Any:
+    import os
+
+    from clasificacion_langchain.channels.whatsapp_connections import WhatsAppConnectionService, WhatsAppConnectionStore, configure
+
+    cipher = getattr(container.connection_service, "cipher", None)
+    if cipher is None:
+        from pathlib import Path
+
+        from clasificacion_langchain.connectors.crypto import TokenCipher, load_master_key
+
+        cipher = TokenCipher(load_master_key(Path(sqlite_db_path()).parent))
+    service = WhatsAppConnectionService(WhatsAppConnectionStore(sqlite_db_path()), cipher=cipher)
+    configure(service)
+    agent_service = container.agent_service
+    service.migrate_legacy(agent_service.repository.list_all_agents(), agent_service.get_whatsapp_channel_config, dict(os.environ))
+    return service
+
+
+def build_memory_service(container: RuntimeContainer) -> Any:
+    """Fase 21: memoria por persona (SQLite) conectada al chat, a las herramientas y al scheduler."""
+    import time as _time
+
+    import httpx
+
+    from clasificacion_langchain.memory import MemoryService
+    from clasificacion_langchain.memory.store import MemoryStore
+
+    agent_service = container.agent_service
+    audit = container.chat_audit_service
+    connection_service = container.connection_service
+    broken: dict[str, float] = {}
+
+    def llm_factory(agent: Any):
+        client = agent_service.tool_client_for(agent, agent.company_id)
+        if client is None:
+            return None
+        return lambda system, user: client.complete(system, [{"role": "user", "content": user}], None).text
+
+    def embedder_factory(company_id: str):
+        if os.getenv("MEMORY_EMBEDDINGS", "auto").strip().lower() in {"0", "off", "false"} or broken.get(company_id, 0) > _time.time():
+            return None
+        key = agent_service._tenant_openai_api_key(company_id) or os.getenv("OPENAI_API_KEY", "")
+        if not key:
+            return None
+        model = os.getenv("MEMORY_EMBEDDING_MODEL", "text-embedding-3-small")
+
+        def embed(texts: list[str]) -> list[list[float]]:
+            try:
+                kwargs: dict[str, Any] = {"timeout": 8.0}
+                if agent_service.tool_llm_transport is not None:
+                    kwargs["transport"] = agent_service.tool_llm_transport
+                with httpx.Client(**kwargs) as client:
+                    response = client.post("https://api.openai.com/v1/embeddings", json={"model": model, "input": texts},
+                                           headers={"Authorization": f"Bearer {key}"})
+                response.raise_for_status()
+                data = sorted(response.json().get("data") or [], key=lambda item: int(item.get("index", 0)))
+                vectors = [[float(value) for value in item.get("embedding") or []] for item in data]
+                if len(vectors) != len(texts) or not all(vectors):
+                    raise RuntimeError("respuesta de embeddings incompleta")
+                return vectors
+            except Exception:
+                broken[company_id] = _time.time() + 600  # 10 min con similitud lexica
+                raise
+
+        return embed
+
+    def transcript(company_id: str, agent_id: str, session_id: str) -> list[tuple[str, str]]:
+        rows = audit.list_messages(company_id=company_id, agent_id=agent_id, session_id=session_id, channel=None) if audit is not None else []
+        turns = []
+        for row in rows:
+            if row.role == "user":
+                turns.append(("user", row.message_text))
+            elif row.role in {"assistant", "human_agent"}:
+                turns.append(("assistant", row.message_text))
+        return turns
+
+    def transcript_delete(company_id: str, agent_id: str, session_id: str) -> None:
+        audit.delete_session(company_id=company_id, agent_id=agent_id, session_id=session_id)
+
+    service = MemoryService(
+        MemoryStore(sqlite_db_path()),
+        cipher=getattr(connection_service, "cipher", None),
+        llm_factory=llm_factory,
+        embedder_factory=embedder_factory,
+        transcript=transcript if audit is not None and audit.enabled() else None,
+        transcript_delete=transcript_delete if audit is not None and audit.enabled() else None,
+    )
+    agent_service.memory_service = service
+    if agent_service.tool_agent is not None:
+        agent_service.tool_agent.memory = service
+    trigger_runtime = container.trigger_runtime
+    if trigger_runtime is not None:
+        def memory_jobs() -> None:
+            service.expire()
+            registrations = trigger_runtime.store.list_registrations(provider="memory")
+            if registrations:
+                service.scan_due(registrations, trigger_runtime.dispatch)
+
+        trigger_runtime.extra_jobs.append(memory_jobs)
+    return service

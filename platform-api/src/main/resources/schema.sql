@@ -90,3 +90,32 @@ CREATE TABLE IF NOT EXISTS flow_versions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_flow_versions_flow_created ON flow_versions(flow_id, created_at DESC);
+
+-- Pista de auditoria (fase 15): una fila por accion autenticada que muta estado
+-- (POST/PUT/PATCH/DELETE) y por evento de autenticacion. Encadenada con SHA-256:
+-- hash = SHA-256(prev_hash + JSON canonico de la fila). Nunca guarda passwords,
+-- tokens ni cuerpos de request.
+CREATE TABLE IF NOT EXISTS audit_events (
+    id BIGINT PRIMARY KEY,
+    created_at BIGINT NOT NULL,
+    actor_user_id TEXT,
+    actor_email TEXT,
+    org_id TEXT,
+    company_id TEXT,
+    action TEXT NOT NULL,
+    resource_type TEXT,
+    resource_id TEXT,
+    http_status INTEGER,
+    outcome TEXT NOT NULL,
+    ip TEXT,
+    user_agent TEXT,
+    latency_ms BIGINT,
+    detail TEXT,
+    prev_hash TEXT NOT NULL,
+    hash TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_events_created ON audit_events(created_at);
+CREATE INDEX IF NOT EXISTS idx_audit_events_org_created ON audit_events(org_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_audit_events_actor ON audit_events(actor_user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_audit_events_action ON audit_events(action);

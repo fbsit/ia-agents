@@ -3,8 +3,11 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from dataclasses import dataclass
 from urllib import error, request
+
+from clasificacion_langchain.analytics.llm_usage import record_llm_result
 
 
 @dataclass
@@ -79,8 +82,10 @@ class AgentIntentOrchestrator:
                         "Authorization": f"Bearer {openai_key}",
                     },
                 )
+                started_at = time.perf_counter()
                 with request.urlopen(req, timeout=self.timeout_seconds) as response:
                     body = json.loads(response.read().decode("utf-8"))
+                record_llm_result(purpose="routing", provider="openai", requested_model=generation_model, result=body, started_at=started_at)
                 content = str(
                     body.get("choices", [{}])[0].get("message", {}).get("content", "")
                 )
@@ -102,8 +107,10 @@ class AgentIntentOrchestrator:
                         "anthropic-version": "2023-06-01",
                     },
                 )
+                started_at = time.perf_counter()
                 with request.urlopen(req, timeout=self.timeout_seconds) as response:
                     body = json.loads(response.read().decode("utf-8"))
+                record_llm_result(purpose="routing", provider="anthropic", requested_model=anthropic_model, result=body, started_at=started_at)
                 blocks = body.get("content", [])
                 texts: list[str] = []
                 for block in blocks:

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from clasificacion_langchain.analytics.llm_usage import retrieval_timer
 from clasificacion_langchain.rag.dense_index import DenseVectorIndex
 from clasificacion_langchain.rag.hybrid_index import HybridVectorIndex
 from clasificacion_langchain.rag.chunking import chunk_documents
@@ -102,12 +103,13 @@ class RAGPipeline:
         # necesita el generador. Para buscar en el indice hay que usar solo la consulta del
         # usuario: con TF-IDF el bloque de contexto domina el vector y devuelve chunks
         # irrelevantes (siempre el mismo) sin importar la pregunta.
-        chunks = self.index.search(
-            query=(retrieval_query or query),
-            company_id=company_id,
-            top_k=top_k,
-            min_score=min_score,
-        )
+        with retrieval_timer():
+            chunks = self.index.search(
+                query=(retrieval_query or query),
+                company_id=company_id,
+                top_k=top_k,
+                min_score=min_score,
+            )
 
         generator = self.generator
         if generation_provider or generation_model or use_openai_generation is not None:

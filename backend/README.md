@@ -256,12 +256,15 @@ set EVAL_EMBEDDED_WORKER_ENABLED=false
 - `AGENT_CONVERSATION_TTL_SECONDS` (default `86400`)
 - `AGENT_REPEAT_GENERIC_THRESHOLD` (default `3`)
 - `AGENT_REPEAT_CACHED_THRESHOLD` (default `4`)
-- `CHAT_AUDIT_BACKEND` (`none`, `memory`, `postgres`, default `none`)
+- `CHAT_AUDIT_BACKEND` (`auto`, `sqlite`, `postgres`, `memory`, `none`; default `auto`: SQLite en `SQLITE_DB_PATH` si la persistencia es SQLite, Postgres si es Postgres). Conversaciones, turnos y estado de handoff sobreviven a reinicios; `memory` solo para pruebas
 - `CHAT_AUDIT_POSTGRES_DSN` (obligatorio si `CHAT_AUDIT_BACKEND=postgres`)
 - `CHAT_AUDIT_POSTGRES_SCHEMA` (default `public`)
 - `RETRIEVAL_AUDIT_BACKEND` (`none` o `memory`, default `memory`) para metricas de retrieval por agente
 - `RETRIEVAL_AUDIT_MAX_ROWS` (default `5000`) limite de eventos en memoria
-- `AGENT_FEEDBACK_BACKEND` (`none` o `memory`, default `memory`) para feedback de calidad por agente
+- `AGENT_FEEDBACK_BACKEND` (`auto`, `sqlite`, `memory`, `none`; default `auto` = SQLite, tabla `agent_feedback`) para feedback de calidad por agente
+- `CHAT_TELEMETRY_BACKEND` (`sqlite` o `none`, default `sqlite`): telemetria real por turno (`chat_turn_telemetry`: latencia, retrieval/generacion, proveedor/modelo y tokens del campo `usage`; null si no hubo LLM)
+- `LLM_PRICE_<MODELO>_IN` / `LLM_PRICE_<MODELO>_OUT` (USD por 1M tokens, opcional): habilita el costo en la telemetria; sin tabla no se muestra costo
+- `FLOW_EXECUTIONS_BACKEND` (`sqlite` o `none`, default `sqlite`): historial persistente de ejecuciones de flujos (`flow_executions`)
 - `AGENT_FEEDBACK_MAX_ROWS` (default `5000`) limite de feedback en memoria
 - `EVAL_LLM_JUDGE_ENABLED` (`true/false`, default `false`) activa scoring semantico opcional en evaluacion offline
 - `EVAL_JUDGE_MODEL` (default `gpt-4o-mini`) modelo para judge semantico

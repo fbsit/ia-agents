@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Protocol
 from urllib import error, request
@@ -11,6 +12,7 @@ from langchain_core.messages import BaseMessage
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableLambda
 
+from clasificacion_langchain.analytics.llm_usage import record_llm_failure, record_llm_result
 from clasificacion_langchain.rag.schemas import RetrievedChunk
 
 
@@ -213,6 +215,9 @@ def enforce_channel_response_contract(
     elif clean_channel in {"web", "widget_web", "widget_public"}:
         max_chars = 560
         max_lines = 4
+    elif clean_channel == "voice":
+        max_chars = 480  # ~30 s hablado; el canal de voz ademas limpia markdown antes de leer
+        max_lines = 4
 
     lines = [line.strip() for line in normalized.split("\n") if line.strip()]
     compacted: list[str] = []
@@ -378,14 +383,19 @@ class OpenAIAnswerGenerator:
             },
         )
 
+        started_at = time.perf_counter()
         try:
             with request.urlopen(req, timeout=self.timeout_seconds) as response:
                 result = json.loads(response.read().decode("utf-8"))
         except error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="ignore")
+            record_llm_failure(purpose="generation", provider="openai", requested_model=self.model, started_at=started_at, error=f"http_{exc.code}")
             raise RuntimeError(f"Error HTTP de OpenAI: {detail}") from exc
         except error.URLError as exc:
+            record_llm_failure(purpose="generation", provider="openai", requested_model=self.model, started_at=started_at, error="url_error")
             raise RuntimeError(f"No se pudo conectar con OpenAI: {exc.reason}") from exc
+        # Telemetria: modelo y tokens reales del campo usage de la respuesta.
+        record_llm_result(purpose="generation", provider="openai", requested_model=self.model, result=result, started_at=started_at)
 
         choices = result.get("choices", [])
         if not choices:
@@ -536,16 +546,21 @@ class AnthropicAnswerGenerator:
             },
         )
 
+        started_at = time.perf_counter()
         try:
             with request.urlopen(req, timeout=self.timeout_seconds) as response:
                 result = json.loads(response.read().decode("utf-8"))
         except error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="ignore")
+            record_llm_failure(purpose="generation", provider="anthropic", requested_model=self.model, started_at=started_at, error=f"http_{exc.code}")
             raise RuntimeError(f"Error HTTP de Claude/Anthropic: {detail}") from exc
         except error.URLError as exc:
+            record_llm_failure(purpose="generation", provider="anthropic", requested_model=self.model, started_at=started_at, error="url_error")
             raise RuntimeError(
                 f"No se pudo conectar con Claude/Anthropic: {exc.reason}"
             ) from exc
+        # Telemetria: modelo y tokens reales (usage.input_tokens / output_tokens).
+        record_llm_result(purpose="generation", provider="anthropic", requested_model=self.model, result=result, started_at=started_at)
 
         blocks = result.get("content", [])
         texts: list[str] = []

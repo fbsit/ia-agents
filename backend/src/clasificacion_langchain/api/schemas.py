@@ -133,6 +133,9 @@ class AgentChatRequestPayload(BaseModel):
     use_openai_generation: bool | None = None
     generation_provider: str | None = None
     generation_model: str | None = Field(default=None, min_length=3)
+    # Fase 21: identidad del usuario final para la memoria (API publica); user_hash = HMAC-SHA256(secreto, user_id).
+    user_id: str | None = Field(default=None, min_length=1, max_length=200)
+    user_hash: str | None = Field(default=None, max_length=128)
 
 
 class InternalAgentDocumentUploadPayload(BaseModel):
@@ -183,11 +186,33 @@ class AgentChatResponsePayload(BaseModel):
     cart_action: dict[str, Any] | None = None
     cart_actions: list[dict[str, Any]] | None = None
     products: list[dict[str, Any]] | None = None
+    # Fase 18: accion de escritura pendiente de confirmacion y herramientas usadas en el turno.
+    pending_action: dict[str, Any] | None = None
+    tool_calls: list[dict[str, Any]] | None = None
+    display_blocks: list[dict[str, Any]] | None = None
+    memory: dict[str, Any] | None = None
 
 
 class InternalRuntimeExecuteRequestPayload(BaseModel):
     version: int = Field(ge=1)
     input: dict[str, Any] | None = None
+    # Opcionales (motor de flujos): el gateway envia la definicion publicada
+    # (grafo del flow o definicion de la skill), las skills publicadas del
+    # tenant por skill_id y opciones de depuracion.
+    definition: Any | None = None
+    skills: dict[str, Any] | None = None
+    options: dict[str, Any] | None = None
+    # Email de quien lanzo la ejecucion (lo envia el gateway; solo para el historial).
+    actor_email: str | None = None
+
+
+class InternalFlowDebugRequestPayload(BaseModel):
+    graph: Any
+    input: dict[str, Any] | None = None
+    skills: dict[str, Any] | None = None
+    options: dict[str, Any] | None = None
+    flow_id: str | None = None
+    actor_email: str | None = None
 
 
 class InternalRuntimeExecuteResponsePayload(BaseModel):
@@ -197,6 +222,12 @@ class InternalRuntimeExecuteResponsePayload(BaseModel):
     version: int
     status: str
     output: dict[str, Any]
+    trace: list[dict[str, Any]] = Field(default_factory=list)
+    error: str | None = None
+    order: list[str] = Field(default_factory=list)
+    pending_node_ids: list[str] = Field(default_factory=list)
+    started_at: str | None = None
+    duration_ms: int | None = None
 
 
 class AgentWidgetConfigPayload(BaseModel):
@@ -269,6 +300,13 @@ class PublicWidgetChatRequestPayload(BaseModel):
     visitor_id: str | None = Field(default=None, min_length=1)
     external_user_id: str | None = Field(default=None, min_length=1)
     top_k: int = Field(default=4, ge=1, le=10)
+    # Fase 21: identidad verificada estilo Intercom (user_hash = HMAC-SHA256(secreto de identidad del agente, user_id))
+    # e id anonimo persistente del navegador (localStorage) para visitantes.
+    user_id: str | None = Field(default=None, min_length=1, max_length=200)
+    user_hash: str | None = Field(default=None, max_length=128)
+    user_email: str | None = Field(default=None, max_length=200)
+    user_name: str | None = Field(default=None, max_length=120)
+    memory_visitor_id: str | None = Field(default=None, min_length=1, max_length=120)
 
 
 class PublicWidgetChatResponsePayload(BaseModel):
@@ -284,6 +322,22 @@ class PublicWidgetChatResponsePayload(BaseModel):
     cart_action: dict[str, Any] | None = None
     cart_actions: list[dict[str, Any]] | None = None
     products: list[dict[str, Any]] | None = None
+    pending_action: dict[str, Any] | None = None
+    tool_calls: list[dict[str, Any]] | None = None
+    display_blocks: list[dict[str, Any]] | None = None
+    memory: dict[str, Any] | None = None
+
+
+class PublicWidgetActionPayload(BaseModel):
+    widget_id: str = Field(min_length=1)
+    widget_token: str = Field(min_length=8)
+    session_id: str | None = Field(default=None, min_length=1)
+    args: dict[str, Any] | None = None
+
+
+class AgentActionPayload(BaseModel):
+    session_id: str = Field(min_length=1)
+    args: dict[str, Any] | None = None
 
 
 class MediaTranscriptionPayload(BaseModel):

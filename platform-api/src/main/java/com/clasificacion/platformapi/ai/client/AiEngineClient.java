@@ -26,10 +26,12 @@ import com.clasificacion.platformapi.ai.contract.AiMediaTranscriptionRequest;
 import com.clasificacion.platformapi.ai.contract.AiMediaTranscriptionResponse;
 import com.clasificacion.platformapi.ai.contract.AiTenantLlmSettingsResponse;
 import com.clasificacion.platformapi.ai.contract.AiTenantLlmSettingsUpdateRequest;
+import com.clasificacion.platformapi.ai.contract.AiFlowDebugRequest;
 import com.clasificacion.platformapi.ai.contract.AiRuntimeExecuteRequest;
 import com.clasificacion.platformapi.ai.contract.AiRuntimeExecuteResponse;
 import com.clasificacion.platformapi.ai.service.AiRequestContext;
 import java.util.List;
+import java.util.Map;
 
 public interface AiEngineClient {
     AiAgentResponse createAgent(AiRequestContext context, AiAgentCreateRequest payload);
@@ -61,6 +63,8 @@ public interface AiEngineClient {
     AiAgentIndexStatusResponse getAgentIndexStatus(AiRequestContext context, String agentId);
 
     AiAgentSetupStatusResponse getAgentSetupStatus(AiRequestContext context, String agentId);
+
+    Map<String, Object> getAgentIndexMap(AiRequestContext context, String agentId);
 
     AiAgentWidgetConfigResponse getAgentWidgetConfig(
         AiRequestContext context,
@@ -114,6 +118,11 @@ public interface AiEngineClient {
         AiRuntimeExecuteRequest payload
     );
 
+    AiRuntimeExecuteResponse debugFlow(
+        AiRequestContext context,
+        AiFlowDebugRequest payload
+    );
+
     List<AiConversationSummaryResponse> listConversations(
         AiRequestContext context,
         String agentId,
@@ -137,4 +146,32 @@ public interface AiEngineClient {
     AiConversationStatusResponse takeoverConversation(AiRequestContext context, String agentId, String sessionId);
 
     AiConversationStatusResponse releaseConversation(AiRequestContext context, String agentId, String sessionId);
+
+    /**
+     * Proxy de la evaluacion RAG del agente: /internal/ai/agents/{agentId}/evaluation/{subPath}.
+     * method: GET | POST | PUT | DELETE. Devuelve el JSON del motor (Map o List).
+     */
+    Object agentEvaluation(
+        AiRequestContext context,
+        String method,
+        String agentId,
+        String subPath,
+        Map<String, Object> body
+    );
+
+    /**
+     * GET de solo lectura a una ruta interna del AI Engine (telemetria, historial de flujos).
+     * pathAndQuery es relativo a /internal/ai (p. ej. "/telemetry/summary?days=7").
+     */
+    default Object internalGet(AiRequestContext context, String pathAndQuery) {
+        throw new UnsupportedOperationException("internalGet no implementado");
+    }
+
+    /**
+     * Llamada interna generica (GET | POST | PUT | DELETE) a /internal/ai{pathAndQuery} con el
+     * contexto firmado del tenant. Devuelve el JSON del motor (Map o List). Fase 16: conectores.
+     */
+    default Object internalRequest(AiRequestContext context, String method, String pathAndQuery, Object body) {
+        throw new UnsupportedOperationException("internalRequest no implementado");
+    }
 }
