@@ -252,8 +252,25 @@ def _presentation_score(chunk: RetrievedChunk) -> float:
     return chunk.score + heading_bonus - path_penalty - checklist_penalty
 
 
+_GREETING_ONLY = re.compile(
+    r"^\s*(hola|holi|buenas|buen[oa]s?\s+(d[ií]as|tardes|noches)|hey|qu[eé]\s+tal|saludos)\b[\s!.,¡¿?a-záéíóúñ]{0,40}$",
+    re.IGNORECASE,
+)
+
+
+def _current_message(query: str) -> str:
+    """El mensaje del usuario: la consulta contextual del agente lo trae al final, bajo '## Consulta actual'."""
+    marker = "## Consulta actual"
+    return query.rsplit(marker, 1)[1].strip() if marker in query else query.strip()
+
+
 def _fallback_no_context_answer(query: str) -> str:
-    return "Hola. Puedo ayudarte con la tienda; decime qué necesitás y te acompaño con eso."
+    # Sin LLM el orquestador no distingue un saludo de una pregunta, asi que se decide aqui.
+    # La primera oracion debe sostenerse sola: tune_answer_style puede quedarse solo con ella
+    # en consultas factuales. No asumir que el agente es de una tienda.
+    if _GREETING_ONLY.match(_current_message(query)):
+        return "Hola. Contame en qué te puedo ayudar."
+    return "No tengo conocimiento cargado sobre eso por ahora. Si me das más detalles, intento ayudarte con lo que tengo."
 
 
 def format_context(

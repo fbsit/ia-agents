@@ -368,7 +368,8 @@ def test_node_error_mapping_is_readable_and_retryable_when_it_should(env) -> Non
     graph = {"nodes": [_node("g", "gmail.get", connection_id=conn, message_id="m1", retries=2)], "edges": []}
     apis.gmail_status = 403
     entry = _engine(service).run(graph, {})["trace"][0]
-    assert "permisos (scopes)" in entry["error"] and entry["attempts"] == 1
+    # Un 403 no se reintenta y orienta a ampliar los permisos de la conexion.
+    assert "no otorgo el permiso" in entry["error"] and "Ampliar permisos" in entry["error"] and entry["attempts"] == 1
     apis.gmail_status, apis.gmail_headers = 429, {"Retry-After": "12"}
     entry = _engine(service).run(graph, {})["trace"][0]
     assert entry["attempts"] == 3 and "reintenta en 12 s" in entry["error"] and entry["output"]["retry_after_s"] == 12
