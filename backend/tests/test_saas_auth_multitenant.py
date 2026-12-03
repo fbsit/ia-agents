@@ -155,6 +155,7 @@ def _load_api(
     orchestrator_use_llm: str = "false",
 ):
     monkeypatch.setenv("AUTH_SECRET_KEY", "test-secret-key")
+    monkeypatch.setenv("AI_ENGINE_ALLOW_UNSIGNED_INTERNAL", "true")  # rutas internas sin firma en tests
     monkeypatch.setenv("CHAT_AUTH_COMPAT_MODE", compat_mode)
     run_id = uuid4().hex
     temp_root = tempfile.gettempdir()

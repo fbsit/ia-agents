@@ -252,6 +252,7 @@ def _load_app(monkeypatch: pytest.MonkeyPatch, db_path: str):
     run_id = uuid4().hex
     temp_root = tempfile.gettempdir()
     monkeypatch.setenv("AUTH_SECRET_KEY", "test-secret-key")
+    monkeypatch.setenv("AI_ENGINE_ALLOW_UNSIGNED_INTERNAL", "true")  # rutas internas sin firma en tests
     monkeypatch.setenv("CHAT_AUTH_COMPAT_MODE", "false")
     monkeypatch.setenv("AGENTS_KNOWLEDGE_ROOT", f"{temp_root}/clasi_agents_knowledge_{run_id}")
     monkeypatch.setenv("AGENTS_INDEX_ROOT", f"{temp_root}/clasi_agents_index_{run_id}")

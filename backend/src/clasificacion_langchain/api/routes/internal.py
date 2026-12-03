@@ -124,8 +124,9 @@ def internal_create_agent(
     company_id, org_id, _, _ = require_internal_context(
         x_company_id, x_org_id, x_user_id, x_request_id, x_platform_signature, x_platform_timestamp
     )
-    organization = runtime.tenancy_service.organization_repository.get_organization(org_id)
-    if organization is None or organization.company_id != company_id:
+    # La identidad viene firmada por platform-api, que es duena de las organizaciones.
+    organization = runtime.tenancy_service.ensure_gateway_organization(org_id, company_id)
+    if organization is None:
         raise HTTPException(status_code=400, detail="No se encontro la organizacion del tenant")
 
     agent = runtime.agent_service.create_agent(
