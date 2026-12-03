@@ -32,3 +32,10 @@ platform-api/.env
 /83a371f2d2f94b4a8ebcfd17b317205a/
 /b1b08b67e3fe422c9ffe8681e583a857/
 /9b825f9167f449098eadf507c96672f9/
+
+# Storage local de conocimiento por agente (no es codigo)
+/0aa0c02e43194fb38a0d1c41e0df009c/
+/dd5c23e5ebe04d11a4d556d8c8884cd5/
+# Material descartado pendiente de borrar y binarios de herramientas locales
+/_to_delete/
+/tools/cloudflared.exe
