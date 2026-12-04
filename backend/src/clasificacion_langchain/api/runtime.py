@@ -73,6 +73,8 @@ class RuntimeContainer:
     voice_service: Any = None
     # Fase 26: tareas de codigo delegadas al runner local del dueno.
     coding_service: Any = None
+    # Cola de trabajo en segundo plano (operations/background_jobs.py).
+    background_jobs: Any = None
 
 
 def build_runtime() -> RuntimeContainer:
@@ -154,6 +156,10 @@ def build_runtime() -> RuntimeContainer:
         import logging
 
         logging.getLogger(__name__).warning("usage_ledger_disabled detail=%s", exc)
+    # Trabajo en segundo plano (memoria, artefactos de skills): Redis + tabla si hay REDIS_URL, si no hilos en proceso.
+    from clasificacion_langchain.operations.background_jobs import build_background_jobs_from_env
+
+    container.background_jobs = build_background_jobs_from_env(sqlite_db_path())
     try:
         container.memory_service = build_memory_service(container)
     except Exception as exc:  # noqa: BLE001 - sin memoria el chat sigue igual
@@ -184,7 +190,27 @@ def build_runtime() -> RuntimeContainer:
         import logging
 
         logging.getLogger(__name__).warning("skills_disabled detail=%s", exc)
+    attach_background_jobs(container)
     return container
+
+
+def attach_background_jobs(container: RuntimeContainer) -> None:
+    """Registra los handlers en la cola y, en modo durable, arranca el worker embebido (BACKGROUND_WORKER_EMBEDDED)."""
+    import logging
+
+    from clasificacion_langchain.operations.background_jobs import embedded_background_worker_enabled
+
+    jobs = container.background_jobs
+    if jobs is None or not jobs.durable:
+        return  # sin Redis cada servicio sigue con su pool local, igual que antes
+    loader = container.agent_service.repository.get_agent
+    if container.memory_service is not None:
+        container.memory_service.use_background_jobs(jobs, loader)
+    if container.skill_service is not None and not container.skill_service.run_inline:
+        container.skill_service.use_background_jobs(jobs, loader)
+    if embedded_background_worker_enabled():
+        jobs.start_embedded_worker()
+    logging.getLogger(__name__).info("background_jobs_ready mode=%s kinds=%s", jobs.mode, ",".join(sorted(jobs.handlers)))
 
 
 def build_voice_service(container: RuntimeContainer) -> Any:
@@ -214,7 +240,11 @@ def build_skill_service(container: RuntimeContainer) -> Any:
     else:
         content = LocalArtifactContentStore(os.getenv("SKILLS_ARTIFACTS_DIR", "").strip() or Path(sqlite_db_path()).parent / "skill_artifacts")
     artifacts = SkillArtifactStore(sqlite_db_path(), content)
-    artifacts.fail_stale_pending(older_than_seconds=0)  # lo pendiente de un proceso anterior no se va a completar
+    jobs = getattr(container, "background_jobs", None)
+    if jobs is not None and jobs.durable:
+        artifacts.fail_stale_pending(older_than_seconds=4 * 3600)  # la cola reintenta lo pendiente; solo cierra lo abandonado
+    else:
+        artifacts.fail_stale_pending(older_than_seconds=0)  # lo pendiente de un proceso anterior no se va a completar
 
     def client_factory(agent: Any, model: Any) -> list[Any]:
         return agent_service.skill_clients_for(agent, tier=model.tier, max_tokens=model.max_output_tokens, timeout=float(model.timeout_seconds))

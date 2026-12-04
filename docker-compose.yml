@@ -132,6 +132,7 @@ services:
         required: false
     environment:
       <<: *engine-env
+      BACKGROUND_WORKER_EMBEDDED: "false"  # la cola la consume el servicio worker
     volumes:
       - enginedata:/app/data
     ports:
@@ -142,19 +143,22 @@ services:
       timeout: 5s
       retries: 30
 
-  eval-worker:
+  # Evaluacion offline + trabajo en segundo plano (memoria, artefactos de skills) desde la cola Redis.
+  # Escalable: docker compose --env-file .env.docker up -d --scale worker=3
+  worker:
     build: ./backend
     restart: unless-stopped
     depends_on:
       ai-engine:
         condition: service_healthy
-    command: ["python", "-m", "clasificacion_langchain.cli.evaluation_worker"]
+    command: ["python", "-m", "clasificacion_langchain.cli.worker"]
     env_file:
       - path: ./backend/.env
         required: false
     environment:
       <<: *engine-env
       PYTHONPATH: /app/src
+      BACKGROUND_WORKER_EMBEDDED: "false"
     volumes:
       - enginedata:/app/data
 

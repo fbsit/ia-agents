@@ -31,7 +31,7 @@ import re
 import secrets
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
 
@@ -41,6 +41,8 @@ from .sensitive import apply_policy, fold
 from .store import MemoryStore
 
 logger = logging.getLogger(__name__)
+
+EXTRACT_JOB_KIND = "memory_extract"
 
 LlmFn = Callable[[str, str], str]
 EmbedFn = Callable[[list[str]], list[list[float]]]
@@ -182,6 +184,22 @@ class MemoryService:
         self.clock = clock
         self.sync = sync if sync is not None else os.getenv("MEMORY_EXTRACTION_SYNC", "0").strip() in {"1", "true", "on"}
         self._pool = None if self.sync else ThreadPoolExecutor(max_workers=2, thread_name_prefix="memory-extract")
+        # Cola de trabajo en segundo plano (operations/background_jobs.py); sin ella se usa el pool local.
+        self.jobs: Any = None
+        self._agent_loader: Callable[[str], Any] | None = None
+
+    def use_background_jobs(self, jobs: Any, agent_loader: Callable[[str], Any]) -> None:
+        self.jobs = jobs
+        self._agent_loader = agent_loader
+        jobs.register(EXTRACT_JOB_KIND, self._run_extract_payload)
+
+    def _run_extract_payload(self, payload: dict[str, Any]) -> None:
+        agent = self._agent_loader(payload["agent_id"]) if self._agent_loader else None
+        if agent is None or agent.company_id != payload.get("company_id"):
+            logger.info("memory_extract_job_skipped agent_id=%s reason=agent_not_found", payload.get("agent_id"))
+            return
+        self._extract_job(agent, self.config_for(agent), MemorySubject(**payload["subject"]), payload["session_id"],
+                          payload["mode"], payload["message"], payload["answer"])
 
     # ================================================================ config
     def config_for(self, agent: Any) -> MemoryConfig:
@@ -452,6 +470,11 @@ class MemoryService:
         job = (agent, config, subject, session_id, mode, message, answer)
         if self.sync or self._pool is None:
             self._extract_job(*job)
+        elif self.jobs is not None:
+            self.jobs.submit(EXTRACT_JOB_KIND, company_id=agent.company_id, agent_id=agent.agent_id, payload={
+                "company_id": agent.company_id, "agent_id": agent.agent_id, "session_id": session_id, "mode": mode,
+                "subject": asdict(subject), "message": message, "answer": answer,
+            })
         else:
             self._pool.submit(self._extract_job, *job)
 

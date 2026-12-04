@@ -23,6 +23,8 @@ from .registry import SkillRegistry
 
 logger = logging.getLogger(__name__)
 
+ARTIFACT_JOB_KIND = "skill_artifact"
+
 # (agent, model) -> clientes candidatos en orden de preferencia (cada uno con .complete(system, messages, tools) -> LlmTurn).
 # Puede devolver un cliente suelto o None (sin LLM). Ver AgentService.skill_clients_for.
 SkillClientFactory = Callable[[Any, SkillModel], Any]
@@ -59,6 +61,29 @@ class SkillService:
         self.base_url = base_url
         self.run_inline = run_inline  # tests: ejecuta la generacion en el mismo hilo
         self._pool = ThreadPoolExecutor(max_workers=max(1, max_workers), thread_name_prefix="skill-run")
+        # Cola de trabajo en segundo plano (operations/background_jobs.py); sin ella se usa el pool local.
+        self.jobs: Any = None
+        self._agent_loader: Callable[[str], Any] | None = None
+
+    def use_background_jobs(self, jobs: Any, agent_loader: Callable[[str], Any]) -> None:
+        self.jobs = jobs
+        self._agent_loader = agent_loader
+        jobs.register(ARTIFACT_JOB_KIND, self._run_artifact_payload)
+
+    def _run_artifact_payload(self, payload: dict[str, Any]) -> None:
+        artifact_id = payload["artifact_id"]
+        record = self.artifacts.get(artifact_id)
+        if record is None or record.status != "pending":
+            return  # ya resuelto (job repetido o reintento tardio): no se regenera
+        agent = self._agent_loader(payload["agent_id"]) if self._agent_loader else None
+        if agent is None or agent.company_id != record.company_id:
+            self.artifacts.fail(artifact_id, "El agente ya no existe")
+            return
+        manifest = self.registry.get(payload["skill_key"])
+        if manifest is None:
+            self.artifacts.fail(artifact_id, f"La skill {payload['skill_key']} ya no esta instalada")
+            return
+        self._generate(agent, manifest, dict(payload.get("args") or {}), artifact_id)
 
     # ------------------------------------------------------------ catalogo
     def _clients(self, agent: Any, model: SkillModel) -> list[Any]:
@@ -132,6 +157,10 @@ class SkillService:
         )
         if self.run_inline:
             self._generate(agent, manifest, dict(args), record.artifact_id)
+        elif self.jobs is not None:
+            self.jobs.submit(ARTIFACT_JOB_KIND, company_id=agent.company_id, agent_id=agent.agent_id, payload={
+                "artifact_id": record.artifact_id, "agent_id": agent.agent_id, "skill_key": manifest.key, "args": dict(args),
+            })
         else:
             self._pool.submit(self._generate, agent, manifest, dict(args), record.artifact_id)
         status = (self.artifacts.get(record.artifact_id) or record).status

@@ -53,7 +53,7 @@ $env:PYTHONPATH="backend/src"; python -m clasificacion_langchain.cli.train_model
 PYTHONPATH=backend/src python -m clasificacion_langchain.cli.build_rag_index --knowledge-dir backend/knowledge_base --backend auto --index-path backend/models/rag_index.joblib
 PYTHONPATH=backend/src python -m clasificacion_langchain.cli.train_model --task intent --source csv --csv-path backend/data/intent_router_dataset_template.csv --model-path backend/models/intent_router.joblib
 PYTHONPATH=backend/src python -m clasificacion_langchain.cli.ask_hybrid_agent --question "..." --company-id empresa_a --index-path backend/models/rag_index.joblib
-PYTHONPATH=backend/src python -m clasificacion_langchain.cli.evaluation_worker
+PYTHONPATH=backend/src python -m clasificacion_langchain.cli.worker            # evaluacion + cola de segundo plano
 PYTHONPATH=backend/src python -m clasificacion_langchain.cli.migrate_agent_documents --backend s3 --db-path data/local_api.db --dry-run
 ```
 
@@ -61,7 +61,7 @@ Los defaults de los CLI (`--csv-path`, `--model-path`) asumen cwd en la raíz de
 
 ### Stack completo en Docker (Postgres + Redis + S3)
 
-`docker-compose.yml` de la raiz levanta todo: Postgres 16 (bases `ai_engine` y `platform_api`), Redis, RustFS (S3 local) + `s3-init` que crea el bucket, motor (`:8080`), worker de evaluacion, Spring (`:8081`) y consola (`:3000`). En esta maquina Docker corre dentro de WSL (Ubuntu), no hay Docker Desktop.
+`docker-compose.yml` de la raiz levanta todo: Postgres 16 (bases `ai_engine` y `platform_api`), Redis, RustFS (S3 local) + `s3-init` que crea el bucket, motor (`:8080`), `worker` (evaluacion + cola de segundo plano, escalable con `--scale worker=N`), Spring (`:8081`) y consola (`:3000`). En esta maquina Docker corre dentro de WSL (Ubuntu), no hay Docker Desktop.
 
 ```bash
 cp .env.docker.example .env.docker      # secretos; .env.docker esta en .gitignore
@@ -111,6 +111,8 @@ npm run lint      # ESLint 9 flat config; no hay script de test
 **Patrón repository/store.** Identidad, agentes, settings LLM y auditoría de chat tienen implementaciones InMemory + SQLite + Postgres propias, elegidas por `PERSISTENCE_BACKEND` en `runtime/builders.py`. El resto de los stores (memoria, conectores, flujos, commerce, skills, voz, coding, uso, evaluación, telemetría) se escriben una sola vez contra la API de sqlite3 y abren la conexión con `persistence/dbapi.connect(path)`: con `PERSISTENCE_BACKEND=postgres` (+ `POSTGRES_DSN`/`DATABASE_URL`) devuelve una conexión Postgres que traduce el dialecto (`?`, `INSERT OR IGNORE/REPLACE`, `IFNULL`, `LIKE`, `MAX(a,b)`, `rowid`, `PRAGMA table_info`, tipos de DDL). SQL nuevo en esos stores debe quedarse en ese subconjunto. Para probar la suite contra Postgres: `DBAPI_TEST_POSTGRES_DSN=postgresql://... python -m pytest backend/tests` (un schema por archivo SQLite de cada test). Sesiones/estado: `CHAT_SESSION_BACKEND`, `AGENT_CHAT_SESSION_BACKEND` (Redis si hay `REDIS_URL`).
 
 **Almacenamiento S3 genérico.** `DOC_STORAGE_BACKEND=s3` + `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT_URL`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE` (los `RUSTFS_*`/`AWS_*` quedan como alias). AWS: sin endpoint (o rol IAM sin claves). GCS: endpoint `https://storage.googleapis.com` + claves HMAC. RustFS/MinIO/R2: su endpoint. Ver `.env.docker.example`. Con `DOC_STORAGE_BACKEND=s3`, `RoutedDocumentStorage` tambien persiste los indices `.joblib` en el bucket (`<prefix>/indexes/`) y `AgentService.ensure_index_local()` los baja a disco cuando faltan: en Railway el filesystem es efimero.
+
+**Trabajo en segundo plano = cola durable.** `operations/background_jobs.py`: con `REDIS_URL` (o `BACKGROUND_JOBS_BACKEND=redis`) la extraccion de memoria y los artefactos de skills se encolan como fila en `background_jobs` (fuente de verdad, via dbapi) + `job_id` en Redis; los consume `cli/worker.py` (servicio `worker`) y, si `BACKGROUND_WORKER_EMBEDDED` no es false, un hilo del motor. `claim()` atomico evita ejecuciones dobles, el barrido reencola lo perdido o colgado y reintenta hasta `BACKGROUND_JOB_MAX_ATTEMPTS`. Los payloads son JSON con ids (el handler recarga el agente) y cada job corre en `tenant_scope`. Sin Redis cada servicio usa su pool de hilos local como antes; `inline` es para tests. Trabajo nuevo en segundo plano: registrar un handler con `jobs.register(kind, fn)`, no abrir otro `ThreadPoolExecutor`.
 
 **Skills genéricas = paquetes de contenido.** `backend/skills/<key>/` (manifiesto `skill.json` + `SKILL.md` + referencias) se exponen como herramientas de lectura del agente vía `clasificacion_langchain/skills/` (`SkillService`, inyectado en `ToolAgent.skills` igual que la memoria). Sumar una skill no requiere código: ver `backend/skills/README.md` y `backend/architecture/SKILL_PACKAGES.md`. Las de salida `html_artifact` responden con un link `/api/public/skill-artifacts/<id>` y generan en segundo plano (Spring corta a 30 s). No confundir con el catálogo de skills del tenant en platform-api (definiciones `http`/`prompt` para nodos de flujo).
 
