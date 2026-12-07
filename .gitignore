@@ -42,3 +42,4 @@ platform-api/.env
 
 # Stack Docker local: secretos generados (plantilla en .env.docker.example)
 /.env.docker
+backups/

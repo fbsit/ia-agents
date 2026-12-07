@@ -13,6 +13,7 @@ from clasificacion_langchain.api.schemas import (
     AgentDocumentPayload,
     AgentFeedbackSummaryPayload,
     AgentIndexPayload,
+    AgentIndexBuildPayload,
     AgentIndexStatusPayload,
     AgentPayload,
     AgentSetupStatusPayload,
@@ -45,8 +46,10 @@ from clasificacion_langchain.evaluation.rag_judge import EvalConfigError
 from clasificacion_langchain.rag.index_map import build_index_map_from_path
 from clasificacion_langchain.rag.index_map import empty_map as empty_index_map
 from clasificacion_langchain.api.support.agent_views import (
+    index_build_payload,
     index_status_payload,
     rebuild_index_payload,
+    start_index_build_payload,
     setup_status_payload,
     whatsapp_validation_payload,
     whatsapp_webhook_url,
@@ -379,6 +382,16 @@ def internal_delete_document(
 @router.post("/agents/{agent_id}/index/rebuild", response_model=AgentIndexPayload)
 def internal_rebuild_index(request: Request, agent=Depends(internal_agent)) -> AgentIndexPayload:
     return rebuild_index_payload(get_runtime(request), agent)
+
+
+@router.post("/agents/{agent_id}/index/builds", response_model=AgentIndexBuildPayload, status_code=202)
+def internal_start_index_build(request: Request, agent=Depends(internal_agent)) -> AgentIndexBuildPayload:
+    return start_index_build_payload(get_runtime(request), agent)
+
+
+@router.get("/agents/{agent_id}/index/builds/{build_id}", response_model=AgentIndexBuildPayload)
+def internal_index_build(build_id: str, request: Request, agent=Depends(internal_agent)) -> AgentIndexBuildPayload:
+    return index_build_payload(get_runtime(request), agent, build_id)
 
 
 @router.get("/agents/{agent_id}/index/status", response_model=AgentIndexStatusPayload)

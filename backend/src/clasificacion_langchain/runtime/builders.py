@@ -48,7 +48,8 @@ def parse_rag_intents(raw: str) -> set[str]:
 
 
 def chat_auth_compat_mode() -> bool:
-    return os.getenv("CHAT_AUTH_COMPAT_MODE", "true").strip().lower() == "true"
+    # Default false: sin token, `/chat` legacy aceptaria cualquier company_id (salto de tenant). Solo para migraciones.
+    return os.getenv("CHAT_AUTH_COMPAT_MODE", "false").strip().lower() == "true"
 
 
 def persistence_backend() -> str:

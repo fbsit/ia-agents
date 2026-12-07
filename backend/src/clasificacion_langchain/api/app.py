@@ -65,6 +65,7 @@ from .routes.tenancy import router as tenancy_router
 from .routes.whatsapp_webhooks import router as whatsapp_webhooks_router
 from .routes.widget import router as widget_router
 from .runtime import build_runtime
+from clasificacion_langchain.operations.alerts import Http5xxRecorder
 
 
 def create_app() -> FastAPI:
@@ -89,6 +90,7 @@ def create_app() -> FastAPI:
     # los headers de esta ruta publica sin depender de la whitelist
     # restringida (localhost) de la API autenticada.
     app.add_middleware(PublicWidgetCORSMiddleware, path=f"{api_prefix}/public/widget/")
+    app.add_middleware(Http5xxRecorder)  # el mas externo: ve tambien los 5xx de los otros middlewares
     app.include_router(system_router)
     app.include_router(auth_router, prefix=api_prefix)
     app.include_router(tenancy_router, prefix=api_prefix)

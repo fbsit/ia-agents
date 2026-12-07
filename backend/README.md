@@ -242,7 +242,7 @@ set EVAL_EMBEDDED_WORKER_ENABLED=false
 - `REDIS_URL` (default `redis://localhost:6379/0`)
 - `REDIS_KEY_PREFIX` (default `chat_session`)
 - `REDIS_TTL_SECONDS` (default `86400`)
-- `CHAT_AUTH_COMPAT_MODE` (`true` o `false`, default `true`) para migracion gradual de `/chat` a modo autenticado
+- `CHAT_AUTH_COMPAT_MODE` (`true` o `false`, default `false`) para migracion gradual de `/chat` a modo autenticado; con `true`, `/chat` sin token acepta cualquier `company_id`
 - `AI_ENGINE_SHARED_SECRET` (opcional pero recomendado) firma HMAC para requests internas desde `platform-api` hacia `/internal/ai/*`
 - `PUBLIC_WIDGET_SIGNING_SECRET` (recomendado) firma HMAC para exponer widgets publicos
 - `PUBLIC_WIDGET_API_BASE_URL` (opcional, pero requerida en produccion) URL publica del AI Engine para generar el snippet embebible (`https://api.tudominio.com`). Sin ella, el widget cae en `http://localhost:8080` y el chat embebido en el sitio del integrador no funciona.
@@ -387,7 +387,7 @@ Variables de entorno para auth:
 
 #### Modo de migracion de `/chat`
 
-- Si `CHAT_AUTH_COMPAT_MODE=true` (default):
+- Si `CHAT_AUTH_COMPAT_MODE=true` (solo migraciones; el default es `false`):
   - Se permite flujo legacy sin token (requiere `company_id` y `session_id` en payload).
   - Si viene bearer token, se valida tenant contra membresias del usuario.
 - Si `CHAT_AUTH_COMPAT_MODE=false`:

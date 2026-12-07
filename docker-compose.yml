@@ -39,6 +39,9 @@ x-engine-env: &engine-env
   # (perderla deja ilegibles los tokens guardados).
   CONNECTIONS_ENCRYPTION_KEY: ${CONNECTIONS_ENCRYPTION_KEY:-}
   LLM_PLATFORM_KEY_FALLBACK: ${LLM_PLATFORM_KEY_FALLBACK:-false}
+  CHAT_AUTH_COMPAT_MODE: "false"
+  # Alertas operativas (operations/alerts.py, corren en el worker). Sin webhook solo quedan en el log.
+  ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
   SQLITE_DB_PATH: /app/data/local_api.db
   AGENTS_KNOWLEDGE_ROOT: /app/data/agents_knowledge
   AGENTS_INDEX_ROOT: /app/data/agents_index
@@ -161,6 +164,13 @@ services:
       BACKGROUND_WORKER_EMBEDDED: "false"
     volumes:
       - enginedata:/app/data
+    healthcheck:
+      # El worker escribe un latido cada 15 s mientras sus hilos (cola + evaluaciones) siguen vivos.
+      test: ["CMD", "python", "-c", "import sys, time; sys.exit(0 if time.time() - float(open('/tmp/worker-heartbeat').read()) < 90 else 1)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
 
   platform-api:
     build: ./platform-api
@@ -203,6 +213,12 @@ services:
       - platform-api
     ports:
       - "${CONSOLE_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r => process.exit(r.status < 500 ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
 
 volumes:
   pgdata:

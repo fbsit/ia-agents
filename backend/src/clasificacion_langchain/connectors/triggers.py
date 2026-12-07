@@ -15,6 +15,9 @@ Diseno liviano y orientado a eventos (diferencia frente a n8n):
   push de Pub/Sub dispara la lectura inmediata (el polling queda de respaldo).
 - Concurrencia acotada: un pool global y un maximo de ejecuciones simultaneas
   por tenant; el resto espera en una cola por tenant.
+- Con cola durable (`use_background_jobs`, Redis) cada ejecucion disparada es un
+  job `flow_trigger_run`: la corre el worker, sobrevive a un reinicio del motor y
+  se reintenta si el proceso muere. La deteccion (polling/push) sigue en el motor.
 """
 
 from __future__ import annotations
@@ -37,6 +40,7 @@ from .service import ConnectionService, _poll_seconds
 logger = logging.getLogger(__name__)
 
 FlowRunner = Callable[[dict[str, Any], dict[str, Any]], Any]
+TRIGGER_JOB_KIND = "flow_trigger_run"
 
 SLACK_IGNORED_SUBTYPES = {
     "bot_message", "message_changed", "message_deleted", "message_replied", "channel_join", "channel_leave",
@@ -61,6 +65,11 @@ def _as_list(value: Any) -> list[str]:
     if isinstance(value, str):
         return [item.strip() for item in value.replace("\n", ",").split(",") if item.strip()]
     return []
+
+
+def _jsonable(value: Any) -> Any:
+    """Los payloads de la cola son JSON: lo que no se pueda serializar (bytes, fechas) viaja como texto."""
+    return json.loads(json.dumps(value, default=str))
 
 
 class TriggerRuntime:
@@ -92,6 +101,18 @@ class TriggerRuntime:
         self.extra_jobs: list[Callable[[], Any]] = []
         # Fase 22: repositorio del flujo de compra (se actualiza al publicar un flujo con commerce.stage).
         self.commerce_workflows: Any = None
+        # Cola durable (operations/background_jobs.py); sin ella se usa el pool local.
+        self.jobs: Any = None
+
+    def use_background_jobs(self, jobs: Any) -> None:
+        self.jobs = jobs
+        jobs.register(TRIGGER_JOB_KIND, self._run_job_payload)
+
+    def _run_job_payload(self, payload: dict[str, Any]) -> None:
+        registration = payload.get("registration") or {}
+        if not registration.get("flow_id") or not registration.get("company_id"):
+            return
+        self._run(registration, payload.get("event") or {})
 
     # ----------------------------------------------------------- dispatch
     def dispatch(self, registration: dict[str, Any], payload: dict[str, Any]) -> None:
@@ -99,6 +120,13 @@ class TriggerRuntime:
         if self.inline:
             self._run(registration, payload)
             return
+        if self.jobs is not None and getattr(self.jobs, "durable", False):
+            try:
+                self.jobs.submit(TRIGGER_JOB_KIND, company_id=tenant, agent_id=str(registration.get("agent_id") or ""),
+                                 payload={"registration": _jsonable(registration), "event": _jsonable(payload)})
+                return
+            except Exception as exc:  # noqa: BLE001 - si no se puede encolar, se corre en el pool local
+                logger.warning("trigger_enqueue_failed flow=%s detail=%s", registration.get("flow_id"), exc)
         with self._guard:
             if self._active.get(tenant, 0) >= self.per_tenant:
                 queue = self._pending.setdefault(tenant, deque())

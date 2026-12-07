@@ -105,6 +105,20 @@ class AgentWebAnalysisPayload(BaseModel):
     word_count: int
 
 
+class AgentIndexBuildPayload(BaseModel):
+    build_id: str
+    agent_id: str
+    status: str  # queued | running | done | failed
+    backend: str | None = None
+    total_documents: int | None = None
+    total_chunks: int | None = None
+    error: str | None = None
+    created_at: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    duration_ms: int | None = None
+
+
 class AgentIndexStatusPayload(BaseModel):
     agent_id: str
     has_index: bool
@@ -114,6 +128,9 @@ class AgentIndexStatusPayload(BaseModel):
     documents_failed: int
     documents_uploaded: int
     last_error: str | None
+    latest_build: AgentIndexBuildPayload | None = None
+    # Desde la creacion del agente hasta su primer indice listo por la cola (None si nunca termino uno).
+    time_to_ready_ms: int | None = None
 
 
 class AgentIndexPayload(BaseModel):

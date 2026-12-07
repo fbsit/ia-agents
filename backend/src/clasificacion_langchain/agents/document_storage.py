@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import re
 from dataclasses import dataclass
@@ -9,6 +10,11 @@ from typing import Any, Protocol
 from uuid import uuid4
 
 from clasificacion_langchain.agents.repository import AgentDocumentRecord, AgentRecord
+
+logger = logging.getLogger(__name__)
+
+# Una copia local del indice mas vieja que esto respecto de `indexed_at` se considera de otro reindexado.
+INDEX_STALE_TOLERANCE_SECONDS = 300.0
 
 try:
     import boto3
@@ -271,11 +277,17 @@ class RoutedDocumentStorage:
         store = self.artifact_store
         return store.upload_artifact(agent_id, local_path) if store is not None else None
 
-    def ensure_index_local(self, agent_id: str, local_path: Path) -> bool:
+    def ensure_index_local(self, agent_id: str, local_path: Path, indexed_at: float | None = None) -> bool:
         # Garantiza el joblib en disco: si no esta, lo baja del store remoto (filesystem efimero).
-        if local_path.exists():
-            return True
+        # Con `indexed_at`, una copia local bastante mas vieja que el ultimo reindexado (hecho por el worker u otra
+        # replica) se reemplaza por la del bucket. La tolerancia cubre el tiempo de subida del propio constructor.
         store = self.artifact_store
+        if local_path.exists():
+            if store is None or indexed_at is None or local_path.stat().st_mtime + INDEX_STALE_TOLERANCE_SECONDS >= indexed_at:
+                return True
+            if store.download_artifact(agent_id, local_path):
+                logger.info("agent_index_refreshed agent_id=%s reason=stale_local_copy", agent_id)
+            return True
         return store.download_artifact(agent_id, local_path) if store is not None else False
 
     def delete_index(self, agent_id: str) -> None:

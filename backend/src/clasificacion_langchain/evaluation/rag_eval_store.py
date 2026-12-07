@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 from clasificacion_langchain.persistence import dbapi
@@ -28,8 +28,11 @@ RUN_AGGREGATE_COLUMNS = (
 
 
 class RagEvalStore:
-    def __init__(self, db_path: str) -> None:
+    def __init__(self, db_path: str, interrupted_after_seconds: float = 0.0) -> None:
+        # Al arrancar, las corridas `running` mas viejas que esto se cierran como interrumpidas. Con 0 (sin cola
+        # durable) son todas: ningun otro proceso las va a terminar. Con cola durable, solo las abandonadas.
         self.db_path = db_path
+        self.interrupted_after_seconds = max(0.0, float(interrupted_after_seconds))
         self._lock = threading.Lock()
         self._ensure_schema()
 
@@ -114,9 +117,9 @@ class RagEvalStore:
                 """
                 UPDATE rag_eval_runs
                 SET status = 'failed', finished_at = ?, error = COALESCE(error, 'Interrumpida por reinicio del motor de IA')
-                WHERE status = 'running'
+                WHERE status = 'running' AND created_at <= ?
                 """,
-                (utc_now(),),
+                (utc_now(), (datetime.now(UTC) - timedelta(seconds=self.interrupted_after_seconds)).isoformat()),
             )
 
     # ------------------------------------------------------------------ casos
@@ -274,6 +277,14 @@ class RagEvalStore:
         sql = "UPDATE rag_eval_runs SET status = ?, finished_at = ?" + (f", {assignments}" if assignments else "") + " WHERE run_id = ?"
         with self._lock, self._connect() as conn:
             conn.execute(sql, (status, utc_now(), *clean.values(), run_id))
+
+    def has_running(self, company_id: str, agent_id: str) -> bool:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM rag_eval_runs WHERE company_id = ? AND agent_id = ? AND status = 'running' LIMIT 1",
+                (company_id, agent_id),
+            ).fetchone()
+        return row is not None
 
     def get_run(self, company_id: str, agent_id: str, run_id: str) -> dict[str, Any] | None:
         with self._connect() as conn:

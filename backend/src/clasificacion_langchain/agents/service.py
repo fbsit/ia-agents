@@ -22,6 +22,7 @@ from clasificacion_langchain.agents.repository import (
 from clasificacion_langchain.analytics.chat_audit import ChatAuditRecord, ChatAuditService
 from clasificacion_langchain.analytics.chat_telemetry import ChatTelemetryService, ChatTurnTelemetry
 from clasificacion_langchain.analytics.llm_usage import TurnUsage, retrieval_timer, turn_usage
+from clasificacion_langchain.operations.alerts import record_event
 from clasificacion_langchain.settings.llm_keys import resolve_api_key, tenant_scope
 from clasificacion_langchain.agents.document_storage import (
     DocumentStorage,
@@ -595,7 +596,11 @@ class AgentService:
     def ensure_index_local(self, agent: AgentRecord) -> bool:
         # True si el indice esta disponible en disco (bajandolo del storage remoto si hace falta).
         try:
-            return self.document_storage.ensure_index_local(agent.agent_id, Path(agent.index_path))
+            stamp = getattr(agent, "indexed_at", None)
+            if stamp is not None and stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=UTC)  # las bases guardan UTC; una fecha sin zona no es hora local
+            indexed_at = stamp.timestamp() if stamp is not None else None
+            return self.document_storage.ensure_index_local(agent.agent_id, Path(agent.index_path), indexed_at=indexed_at)
         except Exception as exc:  # noqa: BLE001
             logger.warning("agent_index_download_failed agent_id=%s detail=%s", agent.agent_id, exc)
             return Path(agent.index_path).exists()
@@ -1483,9 +1488,10 @@ class AgentService:
                         embedding_batch_size=int(os.getenv("RAG_EMBEDDING_BATCH_SIZE", "64")),
                         api_key=openai_api_key,
                     )
-                except RuntimeError:
+                except RuntimeError as exc:
                     if not auto_requested:
                         raise
+                    record_event("index_fallback", f"{agent.agent_id}: {exc}")
                     index = TfidfVectorIndex.build(
                         chunks,
                         max_features=int(os.getenv("RAG_MAX_FEATURES", "20000")),
@@ -1499,9 +1505,10 @@ class AgentService:
                         batch_size=int(os.getenv("RAG_EMBEDDING_BATCH_SIZE", "64")),
                         api_key=openai_api_key,
                     )
-                except RuntimeError:
+                except RuntimeError as exc:
                     if not auto_requested:
                         raise
+                    record_event("index_fallback", f"{agent.agent_id}: {exc}")
                     index = TfidfVectorIndex.build(
                         chunks,
                         max_features=int(os.getenv("RAG_MAX_FEATURES", "20000")),

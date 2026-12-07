@@ -12,7 +12,9 @@ import os
 from fastapi import HTTPException
 
 from clasificacion_langchain.agents.service import AgentValidationError
+from clasificacion_langchain.agents.index_builds import build_payload
 from clasificacion_langchain.api.schemas import (
+    AgentIndexBuildPayload,
     AgentIndexPayload,
     AgentIndexStatusPayload,
     AgentSetupStatusPayload,
@@ -53,6 +55,25 @@ def rebuild_index_payload(runtime: RuntimeContainer, agent) -> AgentIndexPayload
     )
 
 
+def _index_builds(runtime: RuntimeContainer):
+    service = getattr(runtime, "index_build_service", None)
+    if service is None:
+        raise HTTPException(status_code=503, detail="El reindexado asincrono no esta disponible")
+    return service
+
+
+def start_index_build_payload(runtime: RuntimeContainer, agent) -> AgentIndexBuildPayload:
+    """Encola un reindexado (o devuelve el que ya esta en curso). La consola consulta el estado con el build_id."""
+    return AgentIndexBuildPayload(**build_payload(_index_builds(runtime).start(agent)))
+
+
+def index_build_payload(runtime: RuntimeContainer, agent, build_id: str) -> AgentIndexBuildPayload:
+    build = _index_builds(runtime).get(agent, build_id)
+    if build is None:
+        raise HTTPException(status_code=404, detail="Reindexado no encontrado")
+    return AgentIndexBuildPayload(**build_payload(build))
+
+
 def index_status_payload(runtime: RuntimeContainer, agent) -> AgentIndexStatusPayload:
     documents = runtime.agent_service.list_documents(agent.agent_id)
     failed = [item for item in documents if item.status == "failed"]
@@ -68,7 +89,20 @@ def index_status_payload(runtime: RuntimeContainer, agent) -> AgentIndexStatusPa
         documents_failed=len(failed),
         documents_uploaded=len(uploaded),
         last_error=last_error,
+        latest_build=_latest_build(runtime, agent),
+        time_to_ready_ms=_time_to_ready(runtime, agent),
     )
+
+
+def _time_to_ready(runtime: RuntimeContainer, agent) -> int | None:
+    service = getattr(runtime, "index_build_service", None)
+    return service.time_to_ready_ms(agent) if service is not None else None
+
+
+def _latest_build(runtime: RuntimeContainer, agent) -> AgentIndexBuildPayload | None:
+    service = getattr(runtime, "index_build_service", None)
+    build = service.latest(agent) if service is not None else None
+    return AgentIndexBuildPayload(**build_payload(build)) if build else None
 
 
 def setup_status_payload(runtime: RuntimeContainer, agent) -> AgentSetupStatusPayload:

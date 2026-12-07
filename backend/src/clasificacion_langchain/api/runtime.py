@@ -75,6 +75,8 @@ class RuntimeContainer:
     coding_service: Any = None
     # Cola de trabajo en segundo plano (operations/background_jobs.py).
     background_jobs: Any = None
+    # Reindexado asincrono (agents/index_builds.py), sobre la misma cola.
+    index_build_service: Any = None
 
 
 def build_runtime() -> RuntimeContainer:
@@ -156,10 +158,20 @@ def build_runtime() -> RuntimeContainer:
         import logging
 
         logging.getLogger(__name__).warning("usage_ledger_disabled detail=%s", exc)
+    try:
+        # Eventos operativos (5xx, fallbacks del LLM y del indice) para las alertas del worker.
+        from clasificacion_langchain.operations.alerts import OpsEventStore, configure as configure_ops
+
+        configure_ops(OpsEventStore(sqlite_db_path()))
+    except Exception as exc:  # noqa: BLE001 - sin eventos operativos el resto sigue igual
+        import logging
+
+        logging.getLogger(__name__).warning("ops_events_disabled detail=%s", exc)
     # Trabajo en segundo plano (memoria, artefactos de skills): Redis + tabla si hay REDIS_URL, si no hilos en proceso.
     from clasificacion_langchain.operations.background_jobs import build_background_jobs_from_env
 
     container.background_jobs = build_background_jobs_from_env(sqlite_db_path())
+    container.index_build_service = build_index_build_service(container)
     try:
         container.memory_service = build_memory_service(container)
     except Exception as exc:  # noqa: BLE001 - sin memoria el chat sigue igual
@@ -208,9 +220,29 @@ def attach_background_jobs(container: RuntimeContainer) -> None:
         container.memory_service.use_background_jobs(jobs, loader)
     if container.skill_service is not None and not container.skill_service.run_inline:
         container.skill_service.use_background_jobs(jobs, loader)
+    if container.trigger_runtime is not None:
+        container.trigger_runtime.use_background_jobs(jobs)
+    try:
+        # Registra el handler de evaluaciones RAG tambien en el worker (en el motor el servicio se crea perezoso).
+        from clasificacion_langchain.evaluation.rag_eval_service import get_rag_evaluation_service
+
+        get_rag_evaluation_service(container)
+    except Exception as exc:  # noqa: BLE001 - sin evaluaciones el resto sigue igual
+        logging.getLogger(__name__).warning("rag_eval_jobs_disabled detail=%s", exc)
     if embedded_background_worker_enabled():
         jobs.start_embedded_worker()
     logging.getLogger(__name__).info("background_jobs_ready mode=%s kinds=%s", jobs.mode, ",".join(sorted(jobs.handlers)))
+
+
+def build_index_build_service(container: RuntimeContainer) -> Any:
+    """Reindexado asincrono. Corre en todos los modos de la cola (durable, hilos o inline)."""
+    from clasificacion_langchain.agents.index_builds import IndexBuildService, IndexBuildStore
+
+    jobs = container.background_jobs
+    store = IndexBuildStore(sqlite_db_path())
+    # Sin cola durable nadie va a retomar lo que quedo activo en un proceso anterior.
+    store.fail_abandoned(older_than=3600.0 if jobs.durable else 0.0)
+    return IndexBuildService(store, container.agent_service, jobs)
 
 
 def build_voice_service(container: RuntimeContainer) -> Any:

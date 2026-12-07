@@ -4398,3 +4398,34 @@ def test_checkout_followup_verifies_otp_rejects_invalid_code(monkeypatch: pytest
     assert payload["checkout_stage"] == "otp_pending"
     assert payload["pending_next_step"] == "otp_verification"
     assert payload["intent_label"] == "checkout_otp_invalid"
+
+
+def test_async_index_build_end_to_end(monkeypatch: pytest.MonkeyPatch) -> None:
+    # inline: la cola corre el reindexado dentro del request, asi el test ve el resultado final.
+    monkeypatch.setenv("BACKGROUND_JOBS_BACKEND", "inline")
+    _module, client = _load_api(monkeypatch, compat_mode="false")
+    _register(client, email="async@agent.com")
+    headers = _bearer(_login(client, email="async@agent.com").json()["tokens"]["access_token"])
+    assert client.post("/orgs", headers=headers, json={"organization_name": "Async", "company_id": "async-co"}).status_code == 200
+    agent_id = client.post(
+        "/agents",
+        headers=headers,
+        json={"name": "Async Agent", "description": "Prueba", "company_id": "async-co", "rag_backend": "tfidf",
+              "use_openai_generation": False},
+    ).json()["agent_id"]
+    files = {"file": ("faq.md", b"Horario de soporte: lunes a viernes de 09:00 a 18:00.", "text/markdown")}
+    assert client.post(f"/agents/{agent_id}/documents", headers=headers, files=files).status_code == 200
+
+    started = client.post(f"/agents/{agent_id}/index/builds", headers=headers)
+    assert started.status_code == 202
+    build = started.json()
+    assert build["status"] == "done" and build["total_chunks"] >= 1 and build["backend"] == "tfidf"
+
+    fetched = client.get(f"/agents/{agent_id}/index/builds/{build['build_id']}", headers=headers)
+    assert fetched.status_code == 200 and fetched.json()["build_id"] == build["build_id"]
+    assert client.get(f"/agents/{agent_id}/index/builds/no-existe", headers=headers).status_code == 404
+
+    status = client.get(f"/agents/{agent_id}/index/status", headers=headers).json()
+    assert status["has_index"] is True and status["documents_indexed"] == 1
+    assert status["latest_build"]["build_id"] == build["build_id"]
+    assert status["time_to_ready_ms"] is not None

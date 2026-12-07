@@ -1,4 +1,4 @@
-"""Trabajo en segundo plano del motor: extraccion de memoria y artefactos de skills.
+"""Trabajo en segundo plano del motor: memoria, artefactos de skills, reindexado, evaluaciones RAG y flujos disparados.
 
 Tres modos (`BACKGROUND_JOBS_BACKEND`, default `auto` = `redis` si hay `REDIS_URL`, si no `thread`):
 

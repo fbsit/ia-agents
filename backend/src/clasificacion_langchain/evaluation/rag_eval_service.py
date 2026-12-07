@@ -34,6 +34,7 @@ logger = logging.getLogger(__name__)
 MAX_CASES_PER_RUN = 20
 MAX_CASES_PER_DATASET = 100
 RUN_CONCURRENCY = 3
+RUN_JOB_KIND = "rag_eval_run"
 MIN_TOP_K = 1
 MAX_TOP_K = 10
 DEFAULT_TOP_K = 4  # mismo default que AgentChatRequestPayload.top_k
@@ -91,6 +92,35 @@ class RagEvaluationService:
         self.validate_judge = validate_judge
         self._active: dict[str, threading.Thread] = {}
         self._active_lock = threading.Lock()
+        # Cola durable (operations/background_jobs.py): la corrida la ejecuta el worker y sobrevive a un reinicio.
+        self.jobs: Any = None
+
+    def use_background_jobs(self, jobs: Any) -> None:
+        self.jobs = jobs
+        jobs.register(RUN_JOB_KIND, self._run_job_payload)
+
+    def _run_job_payload(self, payload: dict[str, Any]) -> None:
+        run_id = str(payload.get("run_id") or "")
+        company_id = str(payload.get("company_id") or "")
+        agent_id = str(payload.get("agent_id") or "")
+        run = self.store.get_run(company_id, agent_id, run_id)
+        if run is None or run.get("status") != "running":
+            return  # job repetido o corrida ya cerrada
+        agent = self.agent_service.repository.get_agent(agent_id)
+        if agent is None or agent.company_id != company_id:
+            self.store.finish_run(run_id, "failed", {"error": "El agente ya no existe"})
+            return
+        wanted = set(payload.get("case_ids") or [])
+        cases = [case for case in self.list_cases(agent) if case["case_id"] in wanted]
+        if not cases:
+            self.store.finish_run(run_id, "failed", {"error": "Los casos de la corrida ya no existen"})
+            return
+        try:
+            judge = self._judge(agent)
+        except Exception as exc:  # noqa: BLE001 - p. ej. la clave del tenant se borro entre encolar y ejecutar
+            self.store.finish_run(run_id, "failed", {"error": str(exc)[:500]})
+            return
+        self._execute_run(agent, run_id, cases, int(payload.get("top_k") or DEFAULT_TOP_K), judge)
 
     # -------------------------------------------------------------- dataset
 
@@ -252,10 +282,9 @@ class RagEvaluationService:
                 "Selecciona un subconjunto."
             )
         with self._active_lock:
-            if any(
-                key.startswith(f"{agent.agent_id}:") and thread.is_alive() for key, thread in self._active.items()
-            ):
-                raise RagEvalValidationError("Ya hay una evaluacion en curso para este agente.")
+            busy = any(key.startswith(f"{agent.agent_id}:") and thread.is_alive() for key, thread in self._active.items())
+        if busy or (self._queued(background) and self.store.has_running(agent.company_id, agent.agent_id)):
+            raise RagEvalValidationError("Ya hay una evaluacion en curso para este agente.")
 
         judge = self._judge(agent)  # lanza EvalConfigError sin crear corrida
         run = self.store.create_run(
@@ -272,6 +301,15 @@ class RagEvaluationService:
         if not background:
             self._execute_run(agent, run_id, cases, top_k, judge)
             return self.get_run(agent, run_id)
+        if self._queued(background):
+            try:
+                self.jobs.submit(RUN_JOB_KIND, company_id=agent.company_id, agent_id=agent.agent_id, payload={
+                    "run_id": run_id, "agent_id": agent.agent_id, "company_id": agent.company_id, "top_k": top_k,
+                    "case_ids": [case["case_id"] for case in cases],
+                })
+            except Exception as exc:  # noqa: BLE001
+                self.store.finish_run(run_id, "failed", {"error": f"No se pudo encolar la evaluacion: {exc}"[:500]})
+            return self.get_run(agent, run_id)
 
         thread = threading.Thread(
             target=self._execute_run,
@@ -283,6 +321,9 @@ class RagEvaluationService:
             self._active[f"{agent.agent_id}:{run_id}"] = thread
         thread.start()
         return self.get_run(agent, run_id)
+
+    def _queued(self, background: bool) -> bool:
+        return background and self.jobs is not None and getattr(self.jobs, "durable", False)
 
     def _run_case(self, agent: Any, case: dict[str, Any], top_k: int, judge: EvalJudge) -> dict[str, Any]:
         question = case["question"]
@@ -396,11 +437,15 @@ def get_rag_evaluation_service(runtime: Any) -> RagEvaluationService:
         if service is None:
             from clasificacion_langchain.runtime.builders import sqlite_db_path
 
-            store = RagEvalStore(sqlite_db_path())
+            jobs = getattr(runtime, "background_jobs", None)
+            durable = jobs is not None and getattr(jobs, "durable", False)
+            store = RagEvalStore(sqlite_db_path(), interrupted_after_seconds=4 * 3600 if durable else 0.0)
             service = RagEvaluationService(
                 store=store,
                 agent_service=runtime.agent_service,
                 chat_audit_service=getattr(runtime, "chat_audit_service", None),
             )
+            if durable:
+                service.use_background_jobs(jobs)
             _SERVICES[key] = service
         return service

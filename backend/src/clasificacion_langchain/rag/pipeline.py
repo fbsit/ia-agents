@@ -210,6 +210,9 @@ class RAGPipeline:
                 getattr(generator, "model", "unknown"),
                 exc,
             )
+            from clasificacion_langchain.operations.alerts import record_event
+
+            record_event("llm_fallback", f"{getattr(generator, 'model', 'unknown')}: {exc}")
 
             fallback_generator = ExtractiveAnswerGenerator(
                 openai_requested=False,
