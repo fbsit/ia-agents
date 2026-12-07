@@ -174,4 +174,11 @@ public interface AiEngineClient {
     default Object internalRequest(AiRequestContext context, String method, String pathAndQuery, Object body) {
         throw new UnsupportedOperationException("internalRequest no implementado");
     }
+
+    /** Igual que internalRequest pero conserva el status HTTP del motor (p. ej. 202 de un trabajo encolado). */
+    default org.springframework.http.ResponseEntity<Object> internalExchange(
+        AiRequestContext context, String method, String pathAndQuery, Object body
+    ) {
+        return org.springframework.http.ResponseEntity.ok(internalRequest(context, method, pathAndQuery, body));
+    }
 }

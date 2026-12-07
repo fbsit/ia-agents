@@ -626,6 +626,26 @@ public class HttpAiEngineClient implements AiEngineClient {
         }
     }
 
+    @Override
+    public org.springframework.http.ResponseEntity<Object> internalExchange(
+        AiRequestContext context, String method, String pathAndQuery, Object body
+    ) {
+        String uri = buildUri("/internal/ai" + pathAndQuery);
+        HttpMethod httpMethod = HttpMethod.valueOf(method);
+        try {
+            RestClient.RequestBodySpec spec = restClient.method(httpMethod)
+                .uri(java.net.URI.create(properties.baseUrl().replaceAll("/+$", "") + uri))
+                .headers(headers -> enrichHeaders(headers, context));
+            if (body != null && (httpMethod == HttpMethod.POST || httpMethod == HttpMethod.PUT)) {
+                spec = spec.contentType(MediaType.APPLICATION_JSON).body(body);
+            }
+            var entity = spec.retrieve().toEntity(Object.class);
+            return org.springframework.http.ResponseEntity.status(entity.getStatusCode()).body(entity.getBody());
+        } catch (RestClientResponseException exc) {
+            throw mapError(exc);
+        }
+    }
+
     private void enrichHeaders(org.springframework.http.HttpHeaders headers, AiRequestContext context) {
         headers.set(AiEngineHeaders.COMPANY_ID, context.companyId());
         headers.set(AiEngineHeaders.ORG_ID, context.orgId());

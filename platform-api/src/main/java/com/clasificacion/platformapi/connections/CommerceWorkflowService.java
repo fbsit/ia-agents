@@ -246,8 +246,9 @@ public class CommerceWorkflowService {
         if (!organization.companyId().equals(companyId)) {
             throw new CatalogException(HttpStatus.BAD_REQUEST, "company_id no coincide con org_id");
         }
-        profile.memberships().stream().filter(item -> item.orgId().equals(orgId)).findFirst()
+        var membership = profile.memberships().stream().filter(item -> item.orgId().equals(orgId)).findFirst()
             .orElseThrow(() -> new CatalogException(HttpStatus.FORBIDDEN, "No tienes acceso a ese org_id"));
+        com.clasificacion.platformapi.security.OrgRoleGuard.enforce(membership.role());
         return new AiRequestContext(companyId, orgId, profile.user().userId(), UUID.randomUUID().toString());
     }
 

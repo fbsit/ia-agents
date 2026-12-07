@@ -13,14 +13,25 @@ from fastapi import HTTPException
 
 from clasificacion_langchain.agents.service import AgentValidationError
 from clasificacion_langchain.agents.index_builds import build_payload
+from clasificacion_langchain.analytics.feedback_audit import AgentFeedbackRecord
 from clasificacion_langchain.api.schemas import (
     AgentIndexBuildPayload,
+    AgentFeedbackCreatePayload,
+    AgentFeedbackSummaryPayload,
     AgentIndexPayload,
     AgentIndexStatusPayload,
     AgentSetupStatusPayload,
     AgentSetupStepPayload,
     AgentWhatsAppValidationPayload,
     AgentWidgetConfigPayload,
+    RagDecisionCreatePayload,
+    RagDecisionRecordPayload,
+    RetrievalComparisonPayload,
+)
+from clasificacion_langchain.api.support.presenters import (
+    to_agent_feedback_summary_payload,
+    to_rag_decision_record_payload,
+    to_retrieval_comparison_payload,
 )
 from clasificacion_langchain.api.support.widget import (
     is_agent_whatsapp_config_ready,
@@ -185,3 +196,70 @@ def whatsapp_validation_payload(agent, config: dict[str, str | None], webhook_ur
         webhook_url=webhook_url,
         messages=[] if ready else ["Faltan phone_number_id o verify_token"],
     )
+
+
+def record_feedback_payload(
+    runtime: RuntimeContainer,
+    agent,
+    payload: AgentFeedbackCreatePayload,
+) -> AgentFeedbackSummaryPayload:
+    """Registra un voto (up/down) sobre una respuesta del agente y devuelve el resumen actualizado."""
+    rating = payload.rating.strip().lower()
+    if rating not in {"up", "down"}:
+        raise HTTPException(status_code=400, detail="rating invalido")
+    runtime.feedback_service.record(
+        AgentFeedbackRecord(
+            company_id=agent.company_id,
+            agent_id=agent.agent_id,
+            rating=rating,
+            question=payload.question,
+            answer=payload.answer,
+            sources=payload.sources,
+            comment=payload.comment,
+            expected_answer=payload.expected_answer,
+            session_id=payload.session_id,
+            source_channel=payload.source_channel,
+        )
+    )
+    summary = runtime.feedback_service.summary(agent.company_id, agent.agent_id)
+    return to_agent_feedback_summary_payload(summary)
+
+
+def retrieval_comparison_payload(runtime: RuntimeContainer, agent, since_days: int) -> RetrievalComparisonPayload:
+    row = runtime.retrieval_audit_service.compare_agent_backends(
+        company_id=agent.company_id,
+        agent_id=agent.agent_id,
+        current_backend=agent.rag_backend,
+        since_days=since_days,
+    )
+    return to_retrieval_comparison_payload(row)
+
+
+def save_rag_decision_payload(
+    runtime: RuntimeContainer,
+    agent,
+    payload: RagDecisionCreatePayload,
+) -> RagDecisionRecordPayload:
+    try:
+        row = runtime.agent_service.save_rag_decision(
+            agent=agent,
+            decision=payload.decision,
+            current_backend=payload.current_backend,
+            baseline_backend=payload.baseline_backend,
+            reason=payload.reason,
+            grounded_rate_delta=payload.grounded_rate_delta,
+            fallback_rate_delta=payload.fallback_rate_delta,
+            score_delta=payload.score_delta,
+            latency_delta_ms=payload.latency_delta_ms,
+        )
+    except AgentValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return to_rag_decision_record_payload(row)
+
+
+def rag_decision_history_payload(runtime: RuntimeContainer, agent) -> list[RagDecisionRecordPayload]:
+    try:
+        rows = runtime.agent_service.list_rag_decision_history(agent)
+    except AgentValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return [to_rag_decision_record_payload(row) for row in rows]

@@ -1,5 +1,7 @@
 package com.clasificacion.platformapi.ai.controller;
 
+import com.clasificacion.platformapi.security.OrgRole;
+import com.clasificacion.platformapi.security.RequireRole;
 import com.clasificacion.platformapi.ai.service.AiGatewayService;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -59,6 +61,7 @@ public class AgentToolsController {
             "PUT", "/agents/" + encode(agentId) + "/tools", payload);
     }
 
+    @RequireRole(OrgRole.OPERATOR)
     @PostMapping("/agents/{agentId}/actions/{actionId}/{decision:confirm|cancel}")
     public Object resolveAction(
         @PathVariable String agentId,

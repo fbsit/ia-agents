@@ -1,5 +1,7 @@
 package com.clasificacion.platformapi.ai.controller;
 
+import com.clasificacion.platformapi.security.OrgRole;
+import com.clasificacion.platformapi.security.RequireRole;
 import com.clasificacion.platformapi.ai.dto.AgentChatRequest;
 import com.clasificacion.platformapi.ai.dto.AgentChatResponse;
 import com.clasificacion.platformapi.ai.dto.AgentDocumentResponse;
@@ -167,6 +169,7 @@ public class AgentsController {
         );
     }
 
+    @RequireRole(OrgRole.OPERATOR)
     @PostMapping("/agents/{agentId}/chat")
     public AgentChatResponse chatAgent(
         @PathVariable String agentId,
@@ -333,7 +336,8 @@ public class AgentsController {
             response.documents_indexed(),
             response.documents_failed(),
             response.documents_uploaded(),
-            response.last_error()
+            response.last_error(),
+            response.latest_build()
         );
     }
 
@@ -391,6 +395,7 @@ public class AgentsController {
         return evaluationProxy(authorization, requestId, agentId, companyId, orgId, "GET", "dataset", null);
     }
 
+    @RequireRole(OrgRole.OPERATOR)
     @PostMapping("/agents/{agentId}/evaluation/dataset")
     public Object createAgentEvaluationCase(
         @PathVariable String agentId,
@@ -403,6 +408,7 @@ public class AgentsController {
         return evaluationProxy(authorization, requestId, agentId, companyId, orgId, "POST", "dataset", body == null ? Map.of() : body);
     }
 
+    @RequireRole(OrgRole.OPERATOR)
     @PutMapping("/agents/{agentId}/evaluation/dataset/{caseId}")
     public Object updateAgentEvaluationCase(
         @PathVariable String agentId,
@@ -417,6 +423,7 @@ public class AgentsController {
         return evaluationProxy(authorization, requestId, agentId, companyId, orgId, "PUT", path, body == null ? Map.of() : body);
     }
 
+    @RequireRole(OrgRole.OPERATOR)
     @DeleteMapping("/agents/{agentId}/evaluation/dataset/{caseId}")
     public Object deleteAgentEvaluationCase(
         @PathVariable String agentId,
@@ -430,6 +437,7 @@ public class AgentsController {
         return evaluationProxy(authorization, requestId, agentId, companyId, orgId, "DELETE", path, null);
     }
 
+    @RequireRole(OrgRole.OPERATOR)
     @PostMapping("/agents/{agentId}/evaluation/dataset/generate")
     public Object generateAgentEvaluationCases(
         @PathVariable String agentId,
@@ -442,6 +450,7 @@ public class AgentsController {
         return evaluationProxy(authorization, requestId, agentId, companyId, orgId, "POST", "dataset/generate", body == null ? Map.of() : body);
     }
 
+    @RequireRole(OrgRole.OPERATOR)
     @PostMapping("/agents/{agentId}/evaluation/dataset/sample-conversations")
     public Object sampleAgentEvaluationConversations(
         @PathVariable String agentId,
@@ -467,6 +476,7 @@ public class AgentsController {
         return evaluationProxy(authorization, requestId, agentId, companyId, orgId, "GET", path, null);
     }
 
+    @RequireRole(OrgRole.OPERATOR)
     @PostMapping("/agents/{agentId}/evaluation/runs")
     public Object startAgentEvaluationRun(
         @PathVariable String agentId,
@@ -527,6 +537,7 @@ public class AgentsController {
         );
     }
 
+    @RequireRole(OrgRole.OPERATOR)
     @PostMapping(value = "/media/transcriptions", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public MediaTranscriptionResponse transcribeMedia(
         @RequestParam("file") MultipartFile file,
@@ -830,6 +841,7 @@ public class AgentsController {
             .toList();
     }
 
+    @RequireRole(OrgRole.OPERATOR)
     @PostMapping("/agents/{agentId}/conversations/{sessionId}/reply")
     public ConversationReplyResponse replyToConversation(
         @PathVariable String agentId,
@@ -847,6 +859,7 @@ public class AgentsController {
         return new ConversationReplyResponse(response.delivered(), response.channel());
     }
 
+    @RequireRole(OrgRole.OPERATOR)
     @PostMapping("/agents/{agentId}/conversations/{sessionId}/takeover")
     public ConversationStatusResponse takeoverConversation(
         @PathVariable String agentId,
@@ -860,6 +873,7 @@ public class AgentsController {
         return new ConversationStatusResponse(response.session_id(), response.status());
     }
 
+    @RequireRole(OrgRole.OPERATOR)
     @PostMapping("/agents/{agentId}/conversations/{sessionId}/release")
     public ConversationStatusResponse releaseConversation(
         @PathVariable String agentId,

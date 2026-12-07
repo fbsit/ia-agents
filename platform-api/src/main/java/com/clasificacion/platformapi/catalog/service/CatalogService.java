@@ -393,11 +393,11 @@ public class CatalogService {
             throw new CatalogException(HttpStatus.BAD_REQUEST, "company_id no coincide con org_id");
         }
 
-        boolean hasMembership = profile.memberships().stream()
-            .anyMatch(membership -> membership.orgId().equals(orgId));
-        if (!hasMembership) {
-            throw new CatalogException(HttpStatus.FORBIDDEN, "No tienes acceso a ese org_id");
-        }
+        var membership = profile.memberships().stream()
+            .filter(item -> item.orgId().equals(orgId))
+            .findFirst()
+            .orElseThrow(() -> new CatalogException(HttpStatus.FORBIDDEN, "No tienes acceso a ese org_id"));
+        com.clasificacion.platformapi.security.OrgRoleGuard.enforce(membership.role());
 
         return new TenantScope(orgId, companyId);
     }

@@ -7,6 +7,8 @@ import com.clasificacion.platformapi.audit.AuditRecord;
 import com.clasificacion.platformapi.audit.AuditService;
 import com.clasificacion.platformapi.auth.service.AuthService;
 import com.clasificacion.platformapi.catalog.exception.CatalogException;
+import com.clasificacion.platformapi.security.OrgRole;
+import com.clasificacion.platformapi.security.OrgRoleGuard;
 import com.clasificacion.platformapi.tenancy.repository.JdbcOrganizationRepository;
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.URI;
@@ -43,7 +45,6 @@ public class ConnectionsService {
     private final String redirectBase;
     private final String consoleBase;
     private final String aiPublicBase;
-    static final Set<String> ADMIN_ROLES = Set.of("owner", "admin");
 
     public ConnectionsService(
         AuthService authService,
@@ -122,7 +123,6 @@ public class ConnectionsService {
         String orgId = body == null ? null : stringOrNull(body.get("org_id"));
         String companyId = body == null ? null : stringOrNull(body.get("company_id"));
         AiRequestContext context = context(authorization, orgId, companyId);
-        requireManager(authorization, orgId);
         Map<String, Object> payload = new LinkedHashMap<>();
         for (String key : List.of("client_id", "client_secret", "signing_secret", "pubsub_topic", "push_token", "rotate_app_key")) {
             if (body.containsKey(key)) {
@@ -135,19 +135,12 @@ public class ConnectionsService {
     public Object deleteApp(String authorization, String provider, String orgId, String companyId) {
         requireProvider(provider);
         AiRequestContext context = context(authorization, orgId, companyId);
-        requireManager(authorization, orgId);
         return call(() -> aiEngineClient.internalRequest(context, "DELETE", "/connections/apps/" + provider, null));
     }
 
     private boolean canManage(String authorization, String orgId) {
         return authService.me(authorization).memberships().stream()
-            .anyMatch(item -> item.orgId().equals(orgId) && item.role() != null && ADMIN_ROLES.contains(item.role().toLowerCase()));
-    }
-
-    private void requireManager(String authorization, String orgId) {
-        if (!canManage(authorization, orgId)) {
-            throw new CatalogException(HttpStatus.FORBIDDEN, "Solo owner o admin del tenant pueden gestionar las credenciales OAuth");
-        }
+            .anyMatch(item -> item.orgId().equals(orgId) && OrgRole.fromStored(item.role()) == OrgRole.ADMIN);
     }
 
     private static String stringOrNull(Object value) {
@@ -273,10 +266,9 @@ public class ConnectionsService {
         if (!organization.companyId().equals(companyId)) {
             throw new CatalogException(HttpStatus.BAD_REQUEST, "company_id no coincide con org_id");
         }
-        boolean member = profile.memberships().stream().anyMatch(item -> item.orgId().equals(orgId));
-        if (!member) {
-            throw new CatalogException(HttpStatus.FORBIDDEN, "No tienes acceso a ese org_id");
-        }
+        var membership = profile.memberships().stream().filter(item -> item.orgId().equals(orgId)).findFirst()
+            .orElseThrow(() -> new CatalogException(HttpStatus.FORBIDDEN, "No tienes acceso a ese org_id"));
+        OrgRoleGuard.enforce(membership.role());
         return new AiRequestContext(companyId, orgId, profile.user().userId(), UUID.randomUUID().toString());
     }
 

@@ -16,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import com.clasificacion.platformapi.security.OrgRoleGuard;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -33,7 +34,6 @@ import org.springframework.web.client.ResourceAccessException;
  */
 @Service
 public class StandardActionsService {
-    private static final Set<String> ADMIN_ROLES = Set.of("owner", "admin");
 
     private final AuthService authService;
     private final JdbcOrganizationRepository organizations;
@@ -59,7 +59,7 @@ public class StandardActionsService {
     }
 
     public Object list(String authorization, String orgId, String companyId) {
-        AiRequestContext context = context(authorization, orgId, companyId, false);
+        AiRequestContext context = context(authorization, orgId, companyId);
         Object payload = call(() -> aiEngineClient.internalRequest(context, "GET", "/standard-actions", null));
         List<Map<String, Object>> items = new ArrayList<>();
         List<Flow> existing = flows.listByTenant(orgId, companyId);
@@ -84,7 +84,7 @@ public class StandardActionsService {
     public Object provision(String authorization, Map<String, Object> body) {
         String orgId = text(body, "org_id");
         String companyId = text(body, "company_id");
-        AiRequestContext context = context(authorization, orgId, companyId, true);
+        AiRequestContext context = context(authorization, orgId, companyId);
         Map<String, Object> request = new LinkedHashMap<>();
         request.put("connections", body.getOrDefault("connections", Map.of()));
         if (body.get("actions") instanceof List<?> actions && !actions.isEmpty()) {
@@ -171,7 +171,7 @@ public class StandardActionsService {
         }
     }
 
-    private AiRequestContext context(String authorization, String orgId, String companyId, boolean requireAdmin) {
+    private AiRequestContext context(String authorization, String orgId, String companyId) {
         if (orgId == null || orgId.isBlank() || companyId == null || companyId.isBlank()) {
             throw new CatalogException(HttpStatus.BAD_REQUEST, "Faltan org_id y company_id");
         }
@@ -183,9 +183,7 @@ public class StandardActionsService {
         }
         var membership = profile.memberships().stream().filter(item -> item.orgId().equals(orgId)).findFirst()
             .orElseThrow(() -> new CatalogException(HttpStatus.FORBIDDEN, "No tienes acceso a ese org_id"));
-        if (requireAdmin && (membership.role() == null || !ADMIN_ROLES.contains(membership.role().toLowerCase()))) {
-            throw new CatalogException(HttpStatus.FORBIDDEN, "Solo owner o admin del tenant pueden crear acciones estandar");
-        }
+        OrgRoleGuard.enforce(membership.role());
         return new AiRequestContext(companyId, orgId, profile.user().userId(), UUID.randomUUID().toString());
     }
 

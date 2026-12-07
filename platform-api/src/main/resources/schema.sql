@@ -119,3 +119,7 @@ CREATE INDEX IF NOT EXISTS idx_audit_events_created ON audit_events(created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_events_org_created ON audit_events(org_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_events_actor ON audit_events(actor_user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_events_action ON audit_events(action);
+
+-- Roles por membresia: admin | operator. El creador de una org se guardaba como 'owner'
+-- antes de existir los roles; se normaliza a 'admin' (idempotente, corre en cada arranque).
+UPDATE memberships SET role = 'admin' WHERE role = 'owner';
