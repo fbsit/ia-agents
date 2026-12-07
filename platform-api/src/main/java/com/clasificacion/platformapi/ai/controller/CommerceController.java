@@ -1,5 +1,7 @@
 package com.clasificacion.platformapi.ai.controller;
 
+import com.clasificacion.platformapi.security.OrgRole;
+import com.clasificacion.platformapi.security.RequireRole;
 import com.clasificacion.platformapi.ai.service.AiGatewayService;
 import com.clasificacion.platformapi.connections.CommerceWorkflowService;
 import java.net.URLEncoder;
@@ -162,6 +164,7 @@ public class CommerceController {
             "/agents/" + encode(agentId) + "/commerce", body);
     }
 
+    @RequireRole(OrgRole.OPERATOR)
     @PostMapping("/agents/{agentId}/commerce/simulate")
     public Object simulate(@PathVariable String agentId, @RequestBody Map<String, Object> body,
                            @RequestParam(value = "company_id", required = false) String companyId,

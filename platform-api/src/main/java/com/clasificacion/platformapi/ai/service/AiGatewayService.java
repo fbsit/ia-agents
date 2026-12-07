@@ -33,6 +33,9 @@ import com.clasificacion.platformapi.ai.dto.UpdateTenantLlmSettingsRequest;
 import com.clasificacion.platformapi.ai.dto.UpdateAgentWhatsAppConfigRequest;
 import com.clasificacion.platformapi.ai.dto.UpdateAgentRequest;
 import com.clasificacion.platformapi.auth.service.AuthService;
+import com.clasificacion.platformapi.security.OrgRoleGuard;
+import com.clasificacion.platformapi.tenancy.service.MembershipChangedEvent;
+import org.springframework.context.event.EventListener;
 import com.clasificacion.platformapi.tenancy.service.TenancyService;
 import java.io.IOException;
 import java.util.Base64;
@@ -128,6 +131,12 @@ public class AiGatewayService {
             identityCache.put(authorization, resolved);
         }
         return resolved;
+    }
+
+    /** Un cambio de membresia (alta, rol, baja) invalida el cache para que el rol nuevo rija ya. */
+    @EventListener
+    public void onMembershipChanged(MembershipChangedEvent event) {
+        identityCache.clear();
     }
 
     public AiAgentResponse createAgent(
@@ -734,6 +743,20 @@ public class AiGatewayService {
         return aiEngineClient.internalRequest(context, method, path, body);
     }
 
+    /** Como agentProxy, pero devuelve el status HTTP del motor tal cual (202, 404...). */
+    public org.springframework.http.ResponseEntity<Object> agentProxyEntity(
+        String authorization,
+        String requestId,
+        String requestedCompanyId,
+        String requestedOrgId,
+        String method,
+        String path,
+        Object body
+    ) {
+        AiRequestContext context = resolveContext(authorization, requestedCompanyId, requestedOrgId, requestId);
+        return aiEngineClient.internalExchange(context, method, path, body);
+    }
+
     private AiRequestContext resolveContext(
         String authorization,
         String requestedCompanyId,
@@ -780,6 +803,8 @@ public class AiGatewayService {
         }
 
         var selected = selectOrganization(organizations, requestedCompanyId, requestedOrgId);
+        // Autorizacion por rol contra la org efectiva (regla centralizada en OrgRoleGuard).
+        OrgRoleGuard.enforce(selected.role());
         String effectiveRequestId = requestId == null || requestId.isBlank()
             ? UUID.randomUUID().toString()
             : requestId;

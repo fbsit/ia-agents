@@ -1,5 +1,7 @@
 package com.clasificacion.platformapi.ai.controller;
 
+import com.clasificacion.platformapi.security.OrgRole;
+import com.clasificacion.platformapi.security.RequireRole;
 import com.clasificacion.platformapi.ai.service.AiGatewayService;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -67,6 +69,7 @@ public class AgentVoiceController {
             "PUT", voicePath(agentId, "config"), only(body, CONFIG_KEYS));
     }
 
+    @RequireRole(OrgRole.OPERATOR)
     @PostMapping("/agents/{agentId}/voice/turn")
     public Object turn(
         @PathVariable String agentId,
@@ -80,6 +83,7 @@ public class AgentVoiceController {
             "POST", voicePath(agentId, "turn"), only(body, TURN_KEYS));
     }
 
+    @RequireRole(OrgRole.OPERATOR)
     @PostMapping("/agents/{agentId}/voice/speak")
     public Object speak(
         @PathVariable String agentId,
@@ -93,6 +97,7 @@ public class AgentVoiceController {
             "POST", voicePath(agentId, "speak"), only(body, SPEAK_KEYS));
     }
 
+    @RequireRole(OrgRole.OPERATOR)
     @PostMapping("/agents/{agentId}/voice/transcribe")
     public Object transcribe(
         @PathVariable String agentId,

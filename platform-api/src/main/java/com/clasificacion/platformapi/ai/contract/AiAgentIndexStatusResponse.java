@@ -8,6 +8,7 @@ public record AiAgentIndexStatusResponse(
     int documents_indexed,
     int documents_failed,
     int documents_uploaded,
-    String last_error
+    String last_error,
+    AiAgentIndexBuildResponse latest_build
 ) {
 }
