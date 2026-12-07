@@ -37,6 +37,7 @@ import com.clasificacion.platformapi.tenancy.service.TenancyService;
 import java.io.IOException;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
@@ -290,6 +291,94 @@ public class AiGatewayService {
             requestId
         );
         return aiEngineClient.getAgentIndexStatus(context, agentId);
+    }
+
+    public Map<String, Object> getAgentIndexMap(
+        String authorization,
+        String requestId,
+        String agentId,
+        String requestedCompanyId,
+        String requestedOrgId
+    ) {
+        AiRequestContext context = resolveContext(
+            authorization,
+            requestedCompanyId,
+            requestedOrgId,
+            requestId
+        );
+        return aiEngineClient.getAgentIndexMap(context, agentId);
+    }
+
+    /**
+     * Agregados reales de telemetria de chat (latencias, errores, tokens y mix de modelos
+     * informados por el proveedor). agentId null = todo el tenant con desglose por agente.
+     * El tenant sale de resolveContext: solo organizaciones con membresia.
+     */
+    public Object telemetrySummary(
+        String authorization,
+        String requestId,
+        String agentId,
+        String requestedCompanyId,
+        String requestedOrgId,
+        Long fromMs,
+        Long toMs,
+        Integer days,
+        Integer buckets
+    ) {
+        boolean allOrgs = agentId == null
+            && (requestedCompanyId == null || requestedCompanyId.isBlank())
+            && (requestedOrgId == null || requestedOrgId.isBlank())
+            && !isIntegrationServiceAuth(authorization);
+        AiRequestContext context;
+        List<String> companyIds = List.of();
+        if (allOrgs) {
+            // Vista "todas mis organizaciones": solo companias con membresia del usuario.
+            var identity = resolveIdentity(authorization);
+            if (identity.organizations().isEmpty()) {
+                throw new IllegalArgumentException("El usuario no tiene organizaciones activas");
+            }
+            var first = identity.organizations().get(0);
+            context = resolveContext(authorization, first.companyId(), first.orgId(), requestId);
+            companyIds = identity.organizations().stream().map(TenancyService.OrganizationMembershipView::companyId).toList();
+        } else {
+            context = resolveContext(authorization, requestedCompanyId, requestedOrgId, requestId);
+        }
+        StringBuilder query = new StringBuilder("?buckets=").append(buckets == null ? 24 : Math.max(1, Math.min(buckets, 200)));
+        if (!companyIds.isEmpty()) {
+            query.append("&company_ids=").append(java.net.URLEncoder.encode(String.join(",", companyIds), java.nio.charset.StandardCharsets.UTF_8));
+        }
+        if (fromMs != null) {
+            query.append("&from=").append(fromMs);
+        }
+        if (toMs != null) {
+            query.append("&to=").append(toMs);
+        }
+        if (days != null) {
+            query.append("&days=").append(Math.max(1, Math.min(days, 400)));
+        }
+        String path = agentId == null
+            ? "/telemetry/summary"
+            : "/agents/" + java.net.URLEncoder.encode(agentId, java.nio.charset.StandardCharsets.UTF_8) + "/telemetry/summary";
+        return aiEngineClient.internalGet(context, path + query);
+    }
+
+    public Object agentEvaluation(
+        String authorization,
+        String requestId,
+        String agentId,
+        String requestedCompanyId,
+        String requestedOrgId,
+        String method,
+        String subPath,
+        Map<String, Object> body
+    ) {
+        AiRequestContext context = resolveContext(
+            authorization,
+            requestedCompanyId,
+            requestedOrgId,
+            requestId
+        );
+        return aiEngineClient.agentEvaluation(context, method, agentId, subPath, body);
     }
 
     public AiAgentDocumentResponse uploadAgentDocument(
@@ -626,6 +715,23 @@ public class AiGatewayService {
             request.clear_anthropic_api_key()
         );
         return aiEngineClient.updateTenantLlmSettings(context, payload);
+    }
+
+    /**
+     * Fase 18: proxy generico a /internal/ai{path} con el tenant resuelto por membresia
+     * (herramientas del agente, confirmacion de acciones).
+     */
+    public Object agentProxy(
+        String authorization,
+        String requestId,
+        String requestedCompanyId,
+        String requestedOrgId,
+        String method,
+        String path,
+        Object body
+    ) {
+        AiRequestContext context = resolveContext(authorization, requestedCompanyId, requestedOrgId, requestId);
+        return aiEngineClient.internalRequest(context, method, path, body);
     }
 
     private AiRequestContext resolveContext(

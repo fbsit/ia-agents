@@ -20,6 +20,9 @@ from clasificacion_langchain.agents.repository import (
     AgentRecord,
 )
 from clasificacion_langchain.analytics.chat_audit import ChatAuditRecord, ChatAuditService
+from clasificacion_langchain.analytics.chat_telemetry import ChatTelemetryService, ChatTurnTelemetry
+from clasificacion_langchain.analytics.llm_usage import TurnUsage, retrieval_timer, turn_usage
+from clasificacion_langchain.settings.llm_keys import resolve_api_key, tenant_scope
 from clasificacion_langchain.agents.document_storage import (
     DocumentStorage,
     build_document_storage_from_env,
@@ -33,10 +36,10 @@ from clasificacion_langchain.agents.commerce_workflow import (
     normalize_stage,
     resolve_transition,
 )
-from clasificacion_langchain.agents.commerce.persistence import (
+from clasificacion_langchain.commerce.infrastructure.persistence import (
     CheckoutSessionSummaryAdapter,
 )
-from clasificacion_langchain.agents.commerce.state import WhatsAppCheckoutState
+from clasificacion_langchain.commerce.domain.state import WhatsAppCheckoutState
 from clasificacion_langchain.agents.conversation_policy import (
     ConversationKey,
     ConversationPolicyEngine,
@@ -305,6 +308,10 @@ class AgentDocumentNotFoundError(Exception):
 
 
 class AgentService:
+    # Telemetria por turno (analytics/chat_telemetry.py). La asigna el runtime
+    # despues de construir el servicio; None = sin telemetria.
+    telemetry_service: "ChatTelemetryService | None" = None
+
     def __init__(
         self,
         repository: AgentRepository,
@@ -334,6 +341,13 @@ class AgentService:
         )
         history_window = int(os.getenv("AGENT_CHAT_HISTORY_WINDOW", "4"))
         self.history_window = max(0, history_window)
+        # Fase 18: herramientas del agente (ToolAgent). Las inyecta el runtime de la API.
+        self.tool_agent = None
+        self.tool_llm_transport = None
+        # Fase 21: memoria por persona y compactacion de conversaciones (la inyecta el runtime).
+        self.memory_service = None
+        # Fase 22: comercio (proveedores por tenant + flujo de compra en BD).
+        self.commerce_service = None
         self.document_storage = document_storage or build_document_storage_from_env(
             knowledge_root=self.knowledge_root
         )
@@ -480,6 +494,15 @@ class AgentService:
     def list_documents(self, agent_id: str) -> list[AgentDocumentRecord]:
         return self.repository.list_documents(agent_id)
 
+    def commerce(self):
+        """Servicio de comercio (fase 22). Lo inyecta el runtime; si no, se arma con la base local."""
+        if self.commerce_service is None:
+            from clasificacion_langchain.commerce.infrastructure.bootstrap import build_commerce_service
+            from clasificacion_langchain.runtime.builders import sqlite_db_path
+
+            self.commerce_service = build_commerce_service(sqlite_db_path(), execution_service=None)
+        return self.commerce_service
+
     def _resolve_commerce_answer(
         self,
         *,
@@ -490,6 +513,7 @@ class AgentService:
         channel: str,
         user_id: str,
         role_context,
+        commerce_options: dict | None = None,
     ) -> RAGAnswer | None:
         """
         Paso commerce previo al RAG (equivalente a lo que hacia el monolito en cada handler de chat):
@@ -499,67 +523,18 @@ class AgentService:
         """
         if not session_id:
             return None
-        # Imports diferidos: el paquete commerce es pesado y no debe cargarse si no hay ClubHx.
-        from clasificacion_langchain.agents.commerce import resolvers, routing
-        from clasificacion_langchain.agents.commerce.extractors import reminder_recipient_for_channel
-        from clasificacion_langchain.agents.commerce.helpers import (
-            agent_summary_context,
-            agent_workflow_state,
-            remember_commerce_products,
-        )
-        from clasificacion_langchain.agents.commerce.tenant_config import build_clubhx_client_for_company
+        # Fase 22: el caso de uso vive en commerce.application (proveedor por conexion de tienda del
+        # tenant, flujo de compra publicado en BD, capacidades y trazas). Imports diferidos.
+        from clasificacion_langchain.commerce.application import resolvers
+        from clasificacion_langchain.commerce.application.extractors import reminder_recipient_for_channel
+        from clasificacion_langchain.commerce.application.helpers import remember_commerce_products
         from clasificacion_langchain.rag.generation import enforce_channel_response_contract
 
-        client = build_clubhx_client_for_company(company_id, agent=agent)
-        if client is None:
-            return None
-
-        def _bind(func):
-            import inspect
-            from functools import partial
-
-            if "agent_service" in inspect.signature(func).parameters:
-                return partial(func, agent_service=self)
-            return func
-
-        try:
-            payload = routing.resolve_shared_commerce_payload(
-                company_id=company_id,
-                agent_id=agent.agent_id,
-                user_id=user_id,
-                session_id=session_id,
-                message=message,
-                channel=channel,
-                clubhx_tools_client=client,
-                intent_label=None,
-                response_style_context=(
-                    f"objective={role_context.objective}\n"
-                    f"tone={role_context.tone}\n"
-                    f"rules={role_context.system_rules}\n"
-                    f"summary={agent_summary_context(company_id, agent.agent_id, session_id, self)}"
-                ),
-                workflow_state=agent_workflow_state(company_id, agent.agent_id, session_id, self),
-                agent_service=self,
-                resolve_affirmative_followup=_bind(resolvers.resolve_affirmative_workflow_followup),
-                resolve_greeting_followup=_bind(resolvers.resolve_greeting_workflow_followup),
-                resolve_workflow_resume=_bind(resolvers.resolve_workflow_resume_followup),
-                legacy_preflight=_bind(resolvers.legacy_checkout_preflight_response),
-                resolve_checkout_followup=_bind(resolvers.resolve_checkout_workflow_followup),
-                update_memory=_bind(resolvers.update_agent_memory_from_payload),
-                fetch_addresses=_bind(resolvers.fetch_saved_addresses_for_user),
-                create_address=_bind(resolvers.create_address_for_user),
-                process_reminders=_bind(resolvers.process_workflow_reminders_once),
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(
-                "agent_commerce_router_failed agent_id=%s company_id=%s session_id=%s detail=%s",
-                agent.agent_id,
-                company_id,
-                session_id,
-                exc,
-            )
-            return None
-
+        turn = self.commerce().handle(
+            agent_service=self, agent=agent, message=message, company_id=company_id, session_id=session_id, channel=channel,
+            user_id=user_id, role_context=role_context, **(commerce_options or {}),
+        )
+        payload = turn.payload
         if not isinstance(payload, dict):
             return None
         products = payload.get("products") if isinstance(payload.get("products"), list) else None
@@ -858,6 +833,10 @@ class AgentService:
         return normalized
 
     def run_evaluation(self, agent: AgentRecord, sample_size: int | None = None) -> dict[str, object]:
+        with tenant_scope(agent.company_id):
+            return self._run_evaluation(agent, sample_size)
+
+    def _run_evaluation(self, agent: AgentRecord, sample_size: int | None = None) -> dict[str, object]:
         dataset = self.get_evaluation_dataset(agent)
         if not dataset:
             raise AgentValidationError("No hay dataset de evaluacion para este agente")
@@ -925,6 +904,7 @@ class AgentService:
 
             if judge_enabled:
                 semantic_score = self._semantic_case_score(
+                    company_id=agent.company_id,
                     question=question,
                     expected_answer=expected_answer,
                     actual_answer=response.answer,
@@ -1107,11 +1087,12 @@ class AgentService:
 
     def _semantic_case_score(
         self,
+        company_id: str,
         question: str,
         expected_answer: str,
         actual_answer: str,
     ) -> float | None:
-        api_key = self._resolve_eval_judge_api_key()
+        api_key = self._resolve_eval_judge_api_key(company_id)
         if not api_key:
             return None
 
@@ -1171,13 +1152,12 @@ class AgentService:
             return None
         return max(0.0, min(1.0, numeric))
 
-    @staticmethod
-    def _resolve_eval_judge_api_key() -> str | None:
+    def _resolve_eval_judge_api_key(self, company_id: str) -> str | None:
+        # EVAL_JUDGE_OPENAI_API_KEY es una clave dedicada que el operador asigna a proposito al juez.
         key = os.getenv("EVAL_JUDGE_OPENAI_API_KEY", "").strip()
         if key:
             return key
-        fallback = os.getenv("OPENAI_API_KEY", "").strip()
-        return fallback or None
+        return self._tenant_openai_api_key(company_id)
 
     def read_document_text(self, agent: AgentRecord, document_id: str) -> tuple[AgentDocumentRecord, str]:
         documents = self.repository.list_documents(agent.agent_id)
@@ -1466,6 +1446,11 @@ class AgentService:
         )
 
     def rebuild_index(self, agent: AgentRecord) -> IndexBuildResult:
+        # Embeddings del indice dentro del scope del tenant: sin clave propia (ni permiso de plataforma) no usa la del entorno.
+        with tenant_scope(agent.company_id):
+            return self._rebuild_index(agent)
+
+    def _rebuild_index(self, agent: AgentRecord) -> IndexBuildResult:
         openai_api_key = self._tenant_openai_api_key(agent.company_id)
         logger.info(
             "agent_index_rebuild_start agent_id=%s company_id=%s backend=%s",
@@ -1486,7 +1471,7 @@ class AgentService:
             auto_requested = requested_backend == "auto"
             selected_backend = requested_backend
             if selected_backend == "auto":
-                key_available = bool(openai_api_key or os.getenv("OPENAI_API_KEY", ""))
+                key_available = bool(openai_api_key)
                 selected_backend = "dense_openai" if key_available else "tfidf"
 
             if selected_backend == "hybrid":
@@ -1581,27 +1566,50 @@ class AgentService:
         use_openai: bool | None = None,
         generation_provider: str | None = None,
         generation_model: str | None = None,
+        origin: str | None = None,
+        subject=None,
     ) -> RAGAnswer:
         """
         Envoltorio fino sobre _chat_inner: mide latencia y graba la auditoria de
         chat (chat_conversations/chat_messages) sin tocar la logica de _chat_inner,
         para que TODOS los canales (widget, WhatsApp, consola) queden auditados
         sin duplicar la llamada en cada route (CHAT_API_DIRECTIVE.md).
+
+        Tambien graba la telemetria del turno (chat_turn_telemetry): latencia,
+        retrieval/generacion, proveedor/modelo y tokens que informo el proveedor,
+        y si hubo error. `origin` marca turnos lanzados por otro componente
+        (p. ej. "flow" para el nodo agente de los flujos).
         """
         started_at = time.perf_counter()
-        answer = self._chat_inner(
-            agent=agent,
-            message=message,
-            company_id=company_id,
-            top_k=top_k,
-            session_id=session_id,
-            visitor_id=visitor_id,
-            external_user_id=external_user_id,
-            channel=channel,
-            use_openai=use_openai,
-            generation_provider=generation_provider,
-            generation_model=generation_model,
-        )
+        memory_ctx = self._memory_prepare(agent=agent, session_id=(session_id or "").strip(), subject=subject, channel=channel, message=message)
+        with turn_usage() as usage, tenant_scope(company_id):
+            try:
+                answer = self._chat_inner(
+                    agent=agent,
+                    message=message,
+                    company_id=company_id,
+                    top_k=top_k,
+                    session_id=session_id,
+                    visitor_id=visitor_id,
+                    external_user_id=external_user_id,
+                    channel=channel,
+                    use_openai=use_openai,
+                    generation_provider=generation_provider,
+                    generation_model=generation_model,
+                    memory_ctx=memory_ctx,
+                )
+            except Exception as exc:
+                self._record_turn_telemetry(
+                    agent=agent, company_id=company_id, session_id=session_id, channel=channel, origin=origin,
+                    top_k=top_k, started_at=started_at, usage=usage, answer=None, error=exc,
+                )
+                raise
+            self._record_turn_telemetry(
+                agent=agent, company_id=company_id, session_id=session_id, channel=channel, origin=origin,
+                top_k=top_k, started_at=started_at, usage=usage, answer=answer, error=None,
+            )
+            self._record_usage_turn(agent=agent, company_id=company_id, session_id=session_id, channel=channel, origin=origin,
+                                    usage=usage, answer=answer)
         clean_session_id = (session_id or "").strip()
         if self.chat_audit_service is not None and self.chat_audit_service.enabled() and clean_session_id:
             latency_ms = int((time.perf_counter() - started_at) * 1000)
@@ -1629,7 +1637,126 @@ class AgentService:
                 )
             except Exception as exc:  # noqa: BLE001
                 logger.warning("chat_audit_record_failed agent_id=%s session_id=%s detail=%s", agent.agent_id, clean_session_id, exc)
+        if memory_ctx is not None:
+            answer = replace(answer, memory=self._memory_public(memory_ctx))
+            try:
+                self.memory_service.after_turn(
+                    agent, session_id=clean_session_id, subject=memory_ctx.get("_subject"), message=message,
+                    answer=memory_ctx.get("_prev_assistant") or "", tool_calls=answer.tool_calls, context=memory_ctx,
+                )
+            except Exception as exc:  # noqa: BLE001 - la memoria nunca rompe el chat
+                logger.warning("memory_after_turn_failed agent_id=%s detail=%s", agent.agent_id, exc)
         return answer
+
+    @staticmethod
+    def _record_usage_turn(*, agent: AgentRecord, company_id: str, session_id: str | None, channel: str, origin: str | None,
+                           usage: object, answer: object) -> None:
+        """Fase 23: un evento chat_turn por turno respondido (libro de uso; nunca rompe el chat)."""
+        from clasificacion_langchain.usage import record as record_usage
+
+        try:
+            prompt_tokens, completion_tokens = usage.tokens()
+        except Exception:  # noqa: BLE001
+            prompt_tokens, completion_tokens = None, None
+        record_usage(company_id=company_id, org_id=agent.org_id, agent_id=agent.agent_id, event_type="chat_turn",
+                     idempotency_key=f"chat_turn:{agent.agent_id}:{(session_id or '').strip() or 'sin-sesion'}:{uuid4().hex}",
+                     meta={"channel": channel, "origin": origin or "", "route": getattr(answer, "route", ""),
+                           "prompt_tokens": prompt_tokens or 0, "completion_tokens": completion_tokens or 0})
+
+    # ------------------------------------------------------------ memoria (fase 21)
+    def _memory_prepare(self, *, agent: AgentRecord, session_id: str, subject, channel: str, message: str) -> dict | None:
+        """Sujeto + memorias para el prompt + ventana compactada. None si no hay servicio de memoria."""
+        service = self.memory_service
+        if service is None:
+            return None
+        from clasificacion_langchain.memory import MemorySubject
+
+        subject = subject or MemorySubject("session", session_id or "sin-sesion")
+        try:
+            context = service.prepare_turn(agent, session_id=session_id, subject=subject, channel=channel, message=message)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("memory_prepare_failed agent_id=%s detail=%s", agent.agent_id, exc)
+            context = {"mode": "off", "subject": subject.public(), "used": [], "block": "", "new_from_previous": []}
+        context["_subject"] = subject
+        try:
+            fallback = self._session_history(company_id=agent.company_id, agent_id=agent.agent_id, session_id=session_id)
+            compacted = service.compact(agent, session_id, fallback_history=fallback)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("memory_compaction_failed agent_id=%s detail=%s", agent.agent_id, exc)
+            compacted = None
+        if compacted is not None:
+            context["_history"] = compacted["history"]
+            context["_summary_text"] = compacted["summary_text"]
+            context["compaction"] = {"compacted_turns": compacted["compacted"], "tokens_before": compacted["tokens_before"],
+                                     "tokens_after": compacted["tokens_after"], "has_summary": bool(compacted["summary_text"])}
+            context["_prev_assistant"] = next((text for role, text in reversed(compacted["history"]) if role != "user"), "")
+        return context
+
+    @staticmethod
+    def _memory_public(context: dict) -> dict:
+        return {key: value for key, value in context.items() if not key.startswith("_") and key != "block"}
+
+    @staticmethod
+    def _memory_role_context(role_context, memory_ctx: dict | None, *, for_tools: bool):
+        if not memory_ctx:
+            return role_context
+        block = memory_ctx.get("block") or ""
+        summary = memory_ctx.get("_summary_text") or ""
+        rules = role_context.system_rules or ""
+        extra_rules = [part for part in (block, summary if for_tools else "") if part]
+        runtime = role_context.runtime_context or ""
+        return replace(
+            role_context,
+            system_rules="\n\n".join([rules] + extra_rules) if extra_rules else rules,
+            runtime_context=("\n\n".join(part for part in (runtime, summary) if part)) if summary and not for_tools else runtime,
+        )
+
+    def _record_turn_telemetry(
+        self,
+        *,
+        agent: AgentRecord,
+        company_id: str,
+        session_id: str | None,
+        channel: str,
+        origin: str | None,
+        top_k: int,
+        started_at: float,
+        usage: TurnUsage,
+        answer: RAGAnswer | None,
+        error: BaseException | None,
+    ) -> None:
+        telemetry = self.telemetry_service
+        if telemetry is None or not telemetry.enabled():
+            return
+        try:
+            call = usage.generation_call()
+            prompt_tokens, completion_tokens = usage.tokens()
+            telemetry.record(
+                ChatTurnTelemetry(
+                    company_id=company_id,
+                    org_id=getattr(agent, "org_id", None),
+                    agent_id=agent.agent_id,
+                    session_id=(session_id or "").strip() or None,
+                    channel=channel or "api",
+                    origin=origin,
+                    latency_ms=int((time.perf_counter() - started_at) * 1000),
+                    retrieval_ms=usage.total_retrieval_ms(),
+                    generation_ms=usage.generation_ms(),
+                    route=answer.route if answer is not None else None,
+                    response_mode=answer.response_mode if answer is not None else None,
+                    provider=call.provider if call is not None else None,
+                    model=call.model if call is not None else None,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    llm_calls=[item.as_dict() for item in usage.llm_calls],
+                    sources_count=len(answer.sources or []) if answer is not None else 0,
+                    top_k=top_k,
+                    error=error is not None,
+                    error_type=type(error).__name__ if error is not None else None,
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 - la telemetria nunca rompe el chat
+            logger.warning("chat_telemetry_failed agent_id=%s detail=%s", agent.agent_id, exc)
 
     def _chat_inner(
         self,
@@ -1644,20 +1771,36 @@ class AgentService:
         use_openai: bool | None = None,
         generation_provider: str | None = None,
         generation_model: str | None = None,
+        memory_ctx: dict | None = None,
     ) -> RAGAnswer:
         sync_shared_knowledge(agent_root=Path(agent.knowledge_dir), company_id=agent.company_id)
         role_context = build_role_context(agent=agent, channel=channel)
         clean_session_id = (session_id or "").strip()
-        history = self._session_history(
-            company_id=company_id,
-            agent_id=agent.agent_id,
-            session_id=clean_session_id,
-        )
+        if memory_ctx is not None and "_history" in memory_ctx:
+            # Fase 21: ventana por presupuesto de tokens + resumen compacto (reemplaza la ventana fija).
+            history = list(memory_ctx["_history"])
+        else:
+            history = self._session_history(
+                company_id=company_id,
+                agent_id=agent.agent_id,
+                session_id=clean_session_id,
+            )
+        tool_role_context = self._memory_role_context(role_context, memory_ctx, for_tools=True)
+        role_context = self._memory_role_context(role_context, memory_ctx, for_tools=False)
         session_summary = self._session_summary(
             company_id=company_id,
             agent_id=agent.agent_id,
             session_id=clean_session_id,
         )
+        if self.tool_agent is not None and clean_session_id:
+            text_reply = self._pending_text_reply(agent=agent, company_id=company_id, session_id=clean_session_id, message=message)
+            if text_reply is not None:
+                return self._finish_tool_turn(agent=agent, company_id=company_id, session_id=clean_session_id, message=message,
+                                              channel=channel, result=text_reply)
+        memory_answer = self._memory_command(agent=agent, company_id=company_id, session_id=clean_session_id, message=message, memory_ctx=memory_ctx)
+        if memory_answer is not None:
+            return self._finish_tool_turn(agent=agent, company_id=company_id, session_id=clean_session_id, message=message,
+                                          channel=channel, result=memory_answer)
         commerce_answer = self._resolve_commerce_answer(
             agent=agent,
             message=message,
@@ -1779,6 +1922,19 @@ class AgentService:
         )
         llm_available = remote_generator is not None
 
+        # Fase 18: con herramientas habilitadas y un LLM disponible, function calling nativo.
+        if self.tool_agent is not None and llm_available:
+            agent_tools = self.tool_agent.tools_for(agent, channel)
+            tool_client = self._tool_client(selected_provider, selected_model, selected_anthropic_model, openai_api_key, anthropic_api_key) if agent_tools else None
+            if agent_tools and tool_client is not None:
+                tool_result = self._run_tool_turn(
+                    agent=agent, company_id=company_id, message=message, history=history, session_id=clean_session_id,
+                    top_k=top_k, role_context=tool_role_context, tools=agent_tools, client=tool_client,
+                    full_history=memory_ctx is not None and "_history" in memory_ctx,
+                )
+                return self._finish_tool_turn(agent=agent, company_id=company_id, session_id=clean_session_id, message=message,
+                                              channel=channel, result=tool_result)
+
         decision = self.orchestrator.decide(
             message=message,
             has_uploaded_documents=has_uploaded_documents,
@@ -1884,6 +2040,203 @@ class AgentService:
                 text=result.answer,
             )
 
+        return result
+
+    # ------------------------------------------------------- herramientas
+    def _tool_client(self, provider: str, openai_model: str, anthropic_model: str, openai_api_key: str | None,
+                     anthropic_api_key: str | None, *, max_tokens: int | None = None, timeout: float = 60.0):
+        from clasificacion_langchain.agents.tool_agent import AnthropicToolClient, OpenAIToolClient
+
+        openai_key = openai_api_key or ""
+        anthropic_key = anthropic_api_key or ""
+        provider = (provider or "auto").lower()
+        if provider == "anthropic" or (provider == "auto" and not openai_key):
+            if anthropic_key:
+                return AnthropicToolClient(api_key=anthropic_key, model=anthropic_model or os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-6"),
+                                           transport=self.tool_llm_transport, timeout=timeout, max_tokens=max_tokens)
+            return None
+        if openai_key:
+            return OpenAIToolClient(api_key=openai_key, model=openai_model or "gpt-4o-mini", transport=self.tool_llm_transport,
+                                    timeout=timeout, max_tokens=max_tokens)
+        return None
+
+    def skill_clients_for(self, agent: AgentRecord, *, tier: str, max_tokens: int, timeout: float) -> list[Any]:
+        """Fase 24: clientes candidatos para una skill, en orden de preferencia.
+
+        tier 'high' es multi-proveedor: recorre SKILLS_HIGH_PROVIDERS (default "anthropic,openai") y, por cada proveedor
+        con clave (del tenant o del entorno), sus modelos SKILLS_MODEL_ANTHROPIC / SKILLS_MODEL_OPENAI en orden. Siempre
+        cierra con el modelo del tenant. El chat no cambia de proveedor: esto aplica solo a las skills. Los modelos que la
+        cuenta no tiene habilitados (403/404) se saltan en SkillService.
+        """
+        from clasificacion_langchain.agents.tool_agent import AnthropicToolClient, OpenAIToolClient
+
+        company_id = agent.company_id
+        openai_key = self._tenant_openai_api_key(company_id) or ""
+        anthropic_key = self._tenant_anthropic_api_key(company_id) or ""
+        clients: list[Any] = []
+        seen: set[tuple[str, str]] = set()
+
+        def add(client: Any) -> None:
+            if client is not None and (client.provider, client.model) not in seen:
+                seen.add((client.provider, client.model))
+                clients.append(client)
+
+        if tier == "high":
+            models = {
+                "anthropic": [m.strip() for m in os.getenv("SKILLS_MODEL_ANTHROPIC", "claude-sonnet-4-6").split(",") if m.strip()],
+                "openai": [m.strip() for m in os.getenv("SKILLS_MODEL_OPENAI", "gpt-4.1,gpt-4o").split(",") if m.strip()],
+            }
+            for provider in [p.strip().lower() for p in os.getenv("SKILLS_HIGH_PROVIDERS", "anthropic,openai").split(",") if p.strip()]:
+                for model in models.get(provider, []):
+                    if provider == "anthropic" and anthropic_key:
+                        add(AnthropicToolClient(api_key=anthropic_key, model=model, transport=self.tool_llm_transport, timeout=timeout,
+                                                max_tokens=max_tokens))
+                    elif provider == "openai" and openai_key:
+                        add(OpenAIToolClient(api_key=openai_key, model=model, transport=self.tool_llm_transport, timeout=timeout,
+                                             max_tokens=max_tokens))
+        provider = self._resolve_generation_provider(agent=agent, company_id=company_id, provider_override=None)
+        add(self._tool_client(
+            provider,
+            self._resolve_openai_model(company_id=company_id, model_override=None, agent_openai_model=agent.openai_model),
+            self._resolve_anthropic_model(company_id=company_id, provider=provider, model_override=None),
+            self._tenant_openai_api_key(company_id), self._tenant_anthropic_api_key(company_id), max_tokens=max_tokens, timeout=timeout,
+        ))
+        return clients
+
+    def tool_client_for(self, agent: AgentRecord, company_id: str):
+        """Cliente LLM con herramientas segun la configuracion LLM del tenant (o None si no hay)."""
+        provider = self._resolve_generation_provider(agent=agent, company_id=company_id, provider_override=None)
+        return self._tool_client(
+            provider,
+            self._resolve_openai_model(company_id=company_id, model_override=None, agent_openai_model=agent.openai_model),
+            self._resolve_anthropic_model(company_id=company_id, provider=provider, model_override=None),
+            self._tenant_openai_api_key(company_id),
+            self._tenant_anthropic_api_key(company_id),
+        )
+
+    def _run_tool_turn(self, *, agent: AgentRecord, company_id: str, message: str, history: list[tuple[str, str]], session_id: str,
+                       top_k: int, role_context, tools, client, full_history: bool = False) -> RAGAnswer:
+        from clasificacion_langchain.agents.tool_agent import build_system_prompt
+
+        chunks: list = []
+        try:
+            if self.ensure_index_local(agent):
+                pipeline = RAGPipeline.from_artifact(index_path=agent.index_path, use_openai=False,
+                                                      openai_api_key=self._tenant_openai_api_key(company_id))
+                with retrieval_timer():
+                    chunks = pipeline.index.search(query=message, company_id=company_id, top_k=top_k, min_score=self._rag_min_score())
+        except Exception as exc:  # noqa: BLE001 - sin contexto RAG las herramientas siguen disponibles
+            logger.warning("agent_tools_rag_context_failed agent_id=%s detail=%s", agent.agent_id, exc)
+        context_block = "\n\n".join(f"[{index + 1}] ({chunk.source}) {chunk.text[:900]}" for index, chunk in enumerate(chunks))
+        system = build_system_prompt(objective=role_context.objective, tone=role_context.tone, system_rules=role_context.system_rules,
+                                     context_block=context_block, tools=tools)
+        # Con compactacion (fase 21) la ventana ya viene recortada por presupuesto de tokens.
+        window = history if full_history else history[-6:]
+        messages = [{"role": "user" if role == "user" else "assistant", "content": text} for role, text in window if text]
+        messages.append({"role": "user", "content": message})
+        try:
+            result = self.tool_agent.run(agent=agent, client=client, system=system, messages=messages, session_id=session_id or "sin-sesion", tools=tools)
+            answer_text, tool_calls, pending = result.answer, result.tool_calls, result.pending_action
+            display_blocks = result.display_blocks
+            if pending:
+                answer_text += '\n\nResponde "si" para confirmar o "no" para cancelar (vence en 10 minutos).'
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("agent_tools_turn_failed agent_id=%s detail=%s", agent.agent_id, exc)
+            answer_text, tool_calls, pending = f"No pude completar la solicitud: {exc}", [], None
+            display_blocks = []
+        return RAGAnswer(
+            answer=answer_text,
+            company_id=company_id,
+            sources=sorted({chunk.source for chunk in chunks}),
+            retrieved_chunks=list(chunks),
+            intent_label="tools",
+            route="tool_agent",
+            route_reason="herramientas habilitadas y LLM disponible",
+            response_mode="tool_pending_confirmation" if pending else "tools",
+            pending_action=pending,
+            tool_calls=tool_calls,
+            display_blocks=display_blocks or None,
+        )
+
+    def _memory_command(self, *, agent: AgentRecord, company_id: str, session_id: str, message: str, memory_ctx: dict | None) -> RAGAnswer | None:
+        """'¿que sabes de mi?' y 'olvida X' (con tarjeta de confirmacion), independientes del LLM."""
+        if self.memory_service is None or not memory_ctx or not session_id:
+            return None
+        command = self.memory_service.command(agent, session_id, message, memory_ctx)
+        if command is None:
+            return None
+        pending = None
+        answer = command.get("answer") or ""
+        if command["kind"] == "forget":
+            if self.tool_agent is None:
+                return None
+            action = self.tool_agent.create_memory_forget(agent, session_id, memory_ids=command["memory_ids"], query=command["query"],
+                                                          preview=command["preview"])
+            pending = self.tool_agent.public_action(action)
+            answer = "Antes de olvidar necesito tu confirmacion:\n" + command["preview"] + '\n\nResponde "si" para confirmar o "no" para cancelar (vence en 10 minutos).'
+        return RAGAnswer(
+            answer=answer, company_id=company_id, sources=[], retrieved_chunks=[], intent_label="memory", route="memory",
+            route_reason="comando de memoria", response_mode="tool_pending_confirmation" if pending else "memory",
+            pending_action=pending, tool_calls=[], display_blocks=command.get("display_blocks") or None,
+        )
+
+    def _pending_text_reply(self, *, agent: AgentRecord, company_id: str, session_id: str, message: str) -> RAGAnswer | None:
+        """Canales sin botones (WhatsApp): "si"/"confirmar"/"no" resuelven la accion pendiente de la sesion."""
+        from clasificacion_langchain.agents.tool_agent import CANCEL_WORDS, CONFIRM_WORDS
+
+        confirm, cancel = CONFIRM_WORDS.match(message or ""), CANCEL_WORDS.match(message or "")
+        if not confirm and not cancel:
+            return None
+        action = self.tool_agent.pending_for_session(company_id, agent.agent_id, session_id)
+        if action is None:
+            return None
+        return self.resolve_action(agent=agent, action_id=action["action_id"], session_id=session_id, decision="confirm" if confirm else "cancel")
+
+    def resolve_action(self, *, agent: AgentRecord, action_id: str, session_id: str, decision: str, edits: dict | None = None) -> RAGAnswer:
+        from clasificacion_langchain.agents.tool_agent import ActionError
+
+        if self.tool_agent is None:
+            raise ActionError("Las herramientas no estan disponibles", 503)
+        client = self.tool_client_for(agent, agent.company_id)
+        if decision == "confirm":
+            result = self.tool_agent.confirm(agent=agent, action_id=action_id, session_id=session_id, client=client, edits=edits)
+            mode = "tool_confirmed"
+        else:
+            result = self.tool_agent.cancel(agent=agent, action_id=action_id, session_id=session_id, client=client)
+            mode = "tool_cancelled"
+        return RAGAnswer(
+            answer=result.answer, company_id=agent.company_id, sources=[], retrieved_chunks=[], intent_label="tools",
+            route="tool_agent", route_reason=mode, response_mode="tool_pending_confirmation" if result.pending_action else mode,
+            pending_action=result.pending_action, tool_calls=result.tool_calls, display_blocks=result.display_blocks or None,
+        )
+
+    def resolve_action_turn(self, *, agent: AgentRecord, action_id: str, session_id: str, decision: str, edits: dict | None = None,
+                            channel: str = "api") -> RAGAnswer:
+        """Confirmar / cancelar desde la UI (playground o widget): queda en telemetria, auditoria y memoria."""
+        label = "Confirmar accion" if decision == "confirm" else "Cancelar accion"
+        started_at = time.perf_counter()
+        with turn_usage() as usage, tenant_scope(agent.company_id):
+            answer = self.resolve_action(agent=agent, action_id=action_id, session_id=session_id, decision=decision, edits=edits)
+            self._record_turn_telemetry(agent=agent, company_id=agent.company_id, session_id=session_id, channel=channel, origin="agent_action",
+                                        top_k=0, started_at=started_at, usage=usage, answer=answer, error=None)
+        answer = self._finish_tool_turn(agent=agent, company_id=agent.company_id, session_id=session_id, message=f"[{label}]", channel=channel, result=answer)
+        if self.chat_audit_service is not None and self.chat_audit_service.enabled() and session_id:
+            try:
+                self.chat_audit_service.record(ChatAuditRecord(
+                    company_id=agent.company_id, agent_id=agent.agent_id, session_id=session_id, channel=channel, user_message=f"[{label}]",
+                    assistant_message=answer.answer, intent_label="tools", route=answer.route, response_mode=answer.response_mode,
+                    sources_count=0, used_llm=True, cached_response=False, latency_ms=int((time.perf_counter() - started_at) * 1000),
+                    visitor_id=None, external_user_id=None, workflow_action_type=None,
+                ))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("chat_audit_record_failed agent_id=%s detail=%s", agent.agent_id, exc)
+        return answer
+
+    def _finish_tool_turn(self, *, agent: AgentRecord, company_id: str, session_id: str, message: str, channel: str, result: RAGAnswer) -> RAGAnswer:
+        if session_id:
+            memory_session_id = self._memory_session_id(agent.agent_id, session_id)
+            self.session_store.append_user_message(company_id=company_id, session_id=memory_session_id, text=message)
+            self.session_store.append_assistant_message(company_id=company_id, session_id=memory_session_id, text=result.answer)
         return result
 
     @staticmethod
@@ -2450,13 +2803,14 @@ class AgentService:
                 allow_general_llm=False,
             )
 
-        index = TfidfVectorIndex.build(chunks)
-        retrieved_chunks = index.search(
-            query=contextual_query,
-            company_id=company_id,
-            top_k=top_k,
-            min_score=min_score,
-        )
+        with retrieval_timer():
+            index = TfidfVectorIndex.build(chunks)
+            retrieved_chunks = index.search(
+                query=contextual_query,
+                company_id=company_id,
+                top_k=top_k,
+                min_score=min_score,
+            )
 
         remote_generator = build_remote_generator(
             model=generation_model,
@@ -2665,16 +3019,17 @@ class AgentService:
         return max(0.0, min(1.0, parsed))
 
     def _tenant_openai_api_key(self, company_id: str) -> str | None:
+        """Clave OpenAI efectiva del tenant: la suya o la de la plataforma si LLM_PLATFORM_KEY_FALLBACK lo permite."""
         if self.llm_settings_service is None:
-            return None
+            return resolve_api_key("openai", None, company_id)
         settings = self.llm_settings_service.get(company_id)
-        return settings.openai_api_key or None
+        return resolve_api_key("openai", settings.openai_api_key, company_id)
 
     def _tenant_anthropic_api_key(self, company_id: str) -> str | None:
         if self.llm_settings_service is None:
-            return None
+            return resolve_api_key("anthropic", None, company_id)
         settings = self.llm_settings_service.get(company_id)
-        return settings.anthropic_api_key or None
+        return resolve_api_key("anthropic", settings.anthropic_api_key, company_id)
 
     def _resolve_generation_provider(
         self,

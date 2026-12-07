@@ -155,6 +155,7 @@ def _load_api(
     orchestrator_use_llm: str = "false",
 ):
     monkeypatch.setenv("AUTH_SECRET_KEY", "test-secret-key")
+    monkeypatch.setenv("AI_ENGINE_ALLOW_UNSIGNED_INTERNAL", "true")  # rutas internas sin firma en tests
     monkeypatch.setenv("CHAT_AUTH_COMPAT_MODE", compat_mode)
     run_id = uuid4().hex
     temp_root = tempfile.gettempdir()
@@ -476,6 +477,7 @@ def test_agents_dashboard_flow_create_upload_index_and_chat(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
 
     def _raise_openai_quota_error(_self, _messages):
         raise RuntimeError("Error HTTP de OpenAI: insufficient_quota")
@@ -896,6 +898,7 @@ def test_agents_chat_without_docs_can_answer_general_with_llm(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
 
     def _mock_openai_general_answer(_self, _messages):
         return (
@@ -960,6 +963,7 @@ def test_agents_chat_with_docs_but_no_retrieval_falls_back_to_general_llm(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
     monkeypatch.setenv("AGENT_RAG_MIN_SCORE", "0.95")
 
     def _mock_openai_general_answer(_self, _messages):
@@ -1042,6 +1046,7 @@ def test_agents_chat_ignores_stale_index_when_documents_were_removed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
 
     def _mock_openai_general_answer(_self, _messages):
         return "Respuesta general: esto sale de LLM cuando no hay evidencia valida en documentos."
@@ -1184,6 +1189,7 @@ def test_agents_chat_company_specific_without_docs_abstains_even_with_llm(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
 
     def _should_not_call_openai(_self, _messages):
         raise AssertionError("OpenAI no deberia ejecutarse para consulta company-specific sin docs")
@@ -1244,6 +1250,7 @@ def test_agents_chat_without_index_falls_back_when_openai_generation_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
 
     def _raise_openai_quota_error(_self, _messages):
         raise RuntimeError("Error HTTP de OpenAI: insufficient_quota")
@@ -1314,6 +1321,7 @@ def test_rebuild_index_auto_falls_back_to_tfidf_when_dense_openai_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
 
     def _raise_quota_error(_self, _texts):
         raise RuntimeError("Error HTTP de OpenAI embeddings: insufficient_quota")
@@ -1376,6 +1384,7 @@ def test_rebuild_index_dense_openai_returns_503_when_openai_quota_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
 
     def _raise_quota_error(_self, _texts):
         raise RuntimeError("Error HTTP de OpenAI embeddings: insufficient_quota")
@@ -1440,6 +1449,7 @@ def test_agents_chat_supports_claude_generation_provider(
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.setenv("RAG_GENERATION_PROVIDER", "anthropic")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-anthropic-key")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
 
     _module, client = _load_api(monkeypatch, compat_mode="false")
     from clasificacion_langchain.rag.generation import AnthropicAnswerGenerator
@@ -1515,6 +1525,7 @@ def test_agents_chat_allows_provider_and_model_override_from_payload(
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.setenv("RAG_GENERATION_PROVIDER", "auto")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-anthropic-key")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
 
     _module, client = _load_api(monkeypatch, compat_mode="false")
     from clasificacion_langchain.rag.generation import AnthropicAnswerGenerator
@@ -1636,6 +1647,7 @@ def test_tenant_default_provider_and_model_override_agent_defaults(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
 
     def _mock_openai_completion(self, _messages):
         return f"Modelo activo: {self.model}"
@@ -1707,6 +1719,7 @@ def test_orchestrator_can_use_llm_intent_classifier_for_routing(
 ) -> None:
     monkeypatch.setenv("AGENT_ORCHESTRATOR_USE_LLM", "true")
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_PLATFORM_KEY_FALLBACK", "true")  # instalacion de prueba: usa la clave de plataforma
 
     module, client = _load_api(monkeypatch, compat_mode="true")
 
@@ -1893,7 +1906,7 @@ def test_public_widget_chat_repeat_policy_uses_generic_then_cached(
     assert fourth_payload["answer"] == third_payload["answer"]
 
 
-def test_public_widget_chat_close_intent_short_circuits(
+def test_public_widget_chat_close_phrase_does_not_short_circuit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("PUBLIC_WIDGET_SIGNING_SECRET", "widget-secret")
@@ -1946,8 +1959,9 @@ def test_public_widget_chat_close_intent_short_circuits(
     )
     assert close_response.status_code == 200
     payload = close_response.json()
-    assert payload["response_mode"] == "conversation_closed"
-    assert "cerramos por ahora" in payload["answer"].lower()
+    # El cierre automatico se quito a proposito: en checkout "listo" significa confirmar.
+    assert payload["response_mode"] != "conversation_closed"
+    assert "cerramos por ahora" not in payload["answer"].lower()
 
 
 def test_chat_report_summary_with_memory_audit_backend(
@@ -2277,7 +2291,17 @@ def test_public_widget_checkout_auth_flow_uses_otp_tools(monkeypatch: pytest.Mon
                 return {"ok": True, "data": {"ok": True, "status": "verified", "verified": True}}
             raise AssertionError(f"Unexpected tool: {tool}")
 
-    monkeypatch.setattr(module, "_get_clubhx_tools_client", lambda: FakeToolsClient())
+    # Fase 22: el chat del agente obtiene el proveedor por la conexion de tienda del tenant
+    # (CommerceService.factory), no por el cliente global de ClubHx.
+    from clasificacion_langchain.commerce.infrastructure.provider_factory import ResolvedProvider
+
+    fake_client = FakeToolsClient()
+    commerce_service = module.agent_service.commerce()  # type: ignore[attr-defined]
+    monkeypatch.setattr(
+        commerce_service.factory,
+        "resolve",
+        lambda *args, **kwargs: ResolvedProvider(provider=fake_client, source="connection", settings={}),
+    )
 
     first = client.post(
         "/public/widget/chat",
@@ -2332,6 +2356,8 @@ def test_public_widget_checkout_auth_flow_uses_otp_tools(monkeypatch: pytest.Mon
     assert calls == [
         ("send_verification_code", {"email": "ehl_piphe3@outlook.com"}),
         ("verify_verification_code", {"email": "ehl_piphe3@outlook.com", "code": "842384"}),
+        # Abre la sesion del cliente en ClubHx para que el pedido quede a su nombre.
+        ("login_with_code", {"email": "ehl_piphe3@outlook.com", "code": "842384"}),
     ]
 
 
@@ -2349,9 +2375,15 @@ def test_payment_options_routes_to_cart_only_on_web(monkeypatch: pytest.MonkeyPa
         },
     )
 
+    shopping_lists: list[list[dict]] = []
+
     class FakeToolsClient:
         def execute_canonical(self, **kwargs):
             raise AssertionError("Web redirect should not call tools")
+
+        def create_shopping_list(self, *, items, source, external_ref):
+            shopping_lists.append(items)
+            return {"public_url": "https://tienda.example/lista/abc123", "totals": {}}
 
     payload = module._resolve_shared_commerce_payload(  # type: ignore[attr-defined]
         company_id="496df3f6-46d4-4929-a352-5135e7ddae6c",
@@ -2368,15 +2400,18 @@ def test_payment_options_routes_to_cart_only_on_web(monkeypatch: pytest.MonkeyPa
             "pending_next_step": "order_confirmation",
             "payment_preference": "mercado pago",
             "customer_authenticated": "true",
+            "cart_snapshot": '[{"product_id": "MILO-400", "name": "Milo", "quantity": 2}]',
         },
     )
 
+    # Web nunca cobra por chat: arma el link real del storefront (nunca un "/cart" relativo).
     assert payload is not None
-    assert payload["redirect_to"] == "/cart"
+    assert payload["redirect_to"] == "https://tienda.example/lista/abc123"
     assert payload["checkout_stage"] == "web_checkout_redirect"
+    assert shopping_lists == [[{"code": "MILO-400", "quantity": 2}]]
 
 
-def test_payment_options_routes_to_order_draft_with_payment_url_on_whatsapp(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_payment_repeat_at_summary_with_payment_url_needs_confirmation_on_whatsapp(monkeypatch: pytest.MonkeyPatch) -> None:
     module, _client = _load_api(monkeypatch, compat_mode="false")
 
     monkeypatch.setattr(
@@ -2432,14 +2467,15 @@ def test_payment_options_routes_to_order_draft_with_payment_url_on_whatsapp(monk
         },
     )
 
+    # Con el resumen pendiente, repetir el medio de pago no crea la orden: hace falta
+    # un "si" explicito (ver test_order_confirmation_creates_order_draft).
     assert payload is not None
-    assert payload.get("redirect_to") == "https://pay.example/link"
-    assert payload.get("checkout_stage") == "completed"
-    assert calls[0][0] == "get_product_availability"
-    assert calls[1][0] == "create_order_draft"
+    assert payload.get("checkout_stage") == "order_summary_pending"
+    assert "Productos: Milo" in payload["answer"]
+    assert all(tool != "create_order_draft" for tool, _ in calls)
 
 
-def test_payment_options_routes_to_order_draft_on_whatsapp(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_payment_repeat_at_summary_needs_confirmation_on_whatsapp(monkeypatch: pytest.MonkeyPatch) -> None:
     module, _client = _load_api(monkeypatch, compat_mode="false")
 
     monkeypatch.setattr(
@@ -2495,10 +2531,12 @@ def test_payment_options_routes_to_order_draft_on_whatsapp(monkeypatch: pytest.M
         },
     )
 
+    # Con el resumen pendiente, repetir el medio de pago no crea la orden: hace falta
+    # un "si" explicito (ver test_order_confirmation_creates_order_draft).
     assert payload is not None
-    assert payload.get("checkout_stage") == "completed"
-    assert calls[0][0] == "get_product_availability"
-    assert calls[1][0] == "create_order_draft"
+    assert payload.get("checkout_stage") == "order_summary_pending"
+    assert "Productos: Milo" in payload["answer"]
+    assert all(tool != "create_order_draft" for tool, _ in calls)
 
 
 def test_payment_options_requires_auth_before_checkout_on_whatsapp(monkeypatch: pytest.MonkeyPatch) -> None:

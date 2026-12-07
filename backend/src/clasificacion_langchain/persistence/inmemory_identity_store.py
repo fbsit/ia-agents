@@ -88,12 +88,12 @@ class InMemoryIdentityStore(
         token.revoked = True
         self.refresh_tokens[token_id] = token
 
-    def create_organization(self, name: str, company_id: str) -> OrganizationRecord:
+    def create_organization(self, name: str, company_id: str, org_id: str | None = None) -> OrganizationRecord:
         normalized_company = company_id.strip().lower()
         if normalized_company in self.organization_ids_by_company:
             raise ValueError("company_id ya existe")
 
-        org_id = uuid4().hex
+        org_id = (org_id or "").strip() or uuid4().hex
         organization = OrganizationRecord(
             org_id=org_id,
             name=name.strip(),

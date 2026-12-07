@@ -36,18 +36,30 @@ from clasificacion_langchain.api.support.widget import PUBLIC_API_PREFIX, Public
 
 from .routes.agents import router as agents_router
 from .routes.auth import router as auth_router
+from .routes.agent_tools import public_router as agent_tools_public_router
+from .routes.agent_tools import router as agent_tools_router
 from .routes.channels import router as channels_router
+from .routes.connectors import public_router as connector_webhooks_router
+from .routes.connectors import router as connectors_router
 from .routes.chat import router as chat_router
 from .routes.documents import router as documents_router
 from .routes.evaluations import router as evaluations_router
 from .routes.feedback import router as feedback_router
 from .routes.indexing import router as indexing_router
 from .routes.internal import router as internal_router
+from .routes.memory import router as memory_router
+from .routes.commerce import router as commerce_router
+from .routes.usage import router as usage_router
+from .routes.whatsapp_connections import router as whatsapp_connections_router
 from .routes.jobs import router as jobs_router
 from .routes.reports import router as reports_router
 from .routes.retrieval import router as retrieval_router
 from .routes.settings import router as settings_router
 from .routes.setup import router as setup_router
+from .routes.skills import public_router as skills_public_router
+from .routes.skills import router as skills_router
+from .routes.voice import router as voice_router
+from .routes.coding import router as coding_router
 from .routes.system import router as system_router
 from .routes.tenancy import router as tenancy_router
 from .routes.whatsapp_webhooks import router as whatsapp_webhooks_router
@@ -93,8 +105,32 @@ def create_app() -> FastAPI:
     app.include_router(documents_router, prefix=api_prefix)
     app.include_router(indexing_router, prefix=api_prefix)
     app.include_router(widget_router, prefix=api_prefix)
+    app.include_router(memory_router, prefix=api_prefix)
+    app.include_router(commerce_router, prefix=api_prefix)
+    app.include_router(usage_router, prefix=api_prefix)
+    app.include_router(whatsapp_connections_router, prefix=api_prefix)
     app.include_router(internal_router, prefix=api_prefix)
     app.include_router(whatsapp_webhooks_router, prefix=api_prefix)
+    app.include_router(connectors_router, prefix=api_prefix)
+    app.include_router(agent_tools_router, prefix=api_prefix)
+    app.include_router(agent_tools_public_router, prefix=api_prefix)
+    app.include_router(connector_webhooks_router, prefix=api_prefix)
+    app.include_router(skills_router, prefix=api_prefix)
+    app.include_router(skills_public_router, prefix=api_prefix)
+    app.include_router(voice_router, prefix=api_prefix)
+    app.include_router(coding_router, prefix=api_prefix)
+
+    # Disparadores por evento (Gmail incremental / push). Slack llega por webhook.
+    async def _start_triggers() -> None:
+        if runtime.trigger_runtime is not None:
+            runtime.trigger_runtime.start()
+
+    async def _stop_triggers() -> None:
+        if runtime.trigger_runtime is not None:
+            await runtime.trigger_runtime.stop()
+
+    app.add_event_handler("startup", _start_triggers)
+    app.add_event_handler("shutdown", _stop_triggers)
     return app
 
 

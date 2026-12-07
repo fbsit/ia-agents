@@ -7,6 +7,8 @@ from urllib import error, request
 
 import numpy as np
 
+from clasificacion_langchain.settings.llm_keys import env_key
+
 
 @dataclass
 class OpenAIEmbeddingClient:
@@ -15,7 +17,7 @@ class OpenAIEmbeddingClient:
     api_key: str | None = None
 
     def _api_key(self) -> str:
-        token = self.api_key or os.getenv("OPENAI_API_KEY", "")
+        token = self.api_key or env_key("openai")
         if not token:
             raise ValueError(
                 "OPENAI_API_KEY no esta configurada para embeddings. "

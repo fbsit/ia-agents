@@ -883,7 +883,7 @@ class PostgresChatAuditStore:
 class ChatAuditService:
     def __init__(
         self,
-        store: InMemoryChatAuditStore | PostgresChatAuditStore | None,
+        store: "InMemoryChatAuditStore | PostgresChatAuditStore | SqliteChatAuditStore | None",
     ) -> None:
         self.store = store
 
@@ -920,6 +920,13 @@ class ChatAuditService:
         if self.store is None:
             return []
         return self.store.list_conversations(company_id=company_id, agent_id=agent_id, status=status, limit=limit)
+
+    def delete_session(self, *, company_id: str, agent_id: str, session_id: str) -> int:
+        """Fase 21: borra la transcripcion de una sesion (si el almacen lo soporta)."""
+        deleter = getattr(self.store, "delete_session", None)
+        if deleter is None:
+            raise NotImplementedError("El almacen de auditoria no permite borrar transcripciones")
+        return int(deleter(company_id=company_id, agent_id=agent_id, session_id=session_id))
 
     def list_messages(
         self, *, company_id: str, agent_id: str, session_id: str, channel: str | None = None
@@ -980,13 +987,36 @@ class ChatAuditService:
 
 
 def build_chat_audit_service_from_env() -> ChatAuditService:
-    backend = os.getenv("CHAT_AUDIT_BACKEND", "none").strip().lower()
+    # "auto" (por defecto): persiste en la misma base que el resto del motor.
+    # Con PERSISTENCE_BACKEND=sqlite (local / demo) usa SQLite en SQLITE_DB_PATH;
+    # con Postgres usa Postgres. "memory" queda solo para pruebas (se pierde al
+    # reiniciar) y "none" lo apaga.
+    backend = os.getenv("CHAT_AUDIT_BACKEND", "auto").strip().lower()
 
-    if backend in {"", "none", "off", "disabled"}:
+    if backend in {"none", "off", "disabled"}:
         return ChatAuditService(store=None)
+
+    if backend in {"", "auto"}:
+        from clasificacion_langchain.runtime.builders import persistence_backend
+
+        resolved = persistence_backend()
+        if resolved == "memory":
+            return ChatAuditService(store=InMemoryChatAuditStore())
+        backend = "postgres" if resolved == "postgres" else "sqlite"
 
     if backend == "memory":
         return ChatAuditService(store=InMemoryChatAuditStore())
+
+    if backend == "sqlite":
+        from clasificacion_langchain.analytics.sqlite_chat_audit import SqliteChatAuditStore
+        from clasificacion_langchain.runtime.builders import sqlite_db_path
+
+        path = os.getenv("CHAT_AUDIT_SQLITE_PATH", "").strip() or sqlite_db_path()
+        try:
+            return ChatAuditService(store=SqliteChatAuditStore(path))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("chat_audit_disabled reason=sqlite_init_failed detail=%s", exc)
+            return ChatAuditService(store=None)
 
     if backend == "postgres":
         # Sin DSN propio, reusa la conexion que ya tiene configurada la persistencia

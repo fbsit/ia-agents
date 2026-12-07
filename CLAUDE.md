@@ -53,11 +53,24 @@ $env:PYTHONPATH="backend/src"; python -m clasificacion_langchain.cli.train_model
 PYTHONPATH=backend/src python -m clasificacion_langchain.cli.build_rag_index --knowledge-dir backend/knowledge_base --backend auto --index-path backend/models/rag_index.joblib
 PYTHONPATH=backend/src python -m clasificacion_langchain.cli.train_model --task intent --source csv --csv-path backend/data/intent_router_dataset_template.csv --model-path backend/models/intent_router.joblib
 PYTHONPATH=backend/src python -m clasificacion_langchain.cli.ask_hybrid_agent --question "..." --company-id empresa_a --index-path backend/models/rag_index.joblib
-PYTHONPATH=backend/src python -m clasificacion_langchain.cli.evaluation_worker
+PYTHONPATH=backend/src python -m clasificacion_langchain.cli.worker            # evaluacion + cola de segundo plano
 PYTHONPATH=backend/src python -m clasificacion_langchain.cli.migrate_agent_documents --backend s3 --db-path data/local_api.db --dry-run
 ```
 
 Los defaults de los CLI (`--csv-path`, `--model-path`) asumen cwd en la raíz del repo. Un launcher único `python -m clasificacion_langchain.cli <cmd>` es el objetivo planificado (`backend/architecture/CLI_STRATEGY.md`) pero todavía no existe.
+
+### Stack completo en Docker (Postgres + Redis + S3)
+
+`docker-compose.yml` de la raiz levanta todo: Postgres 16 (bases `ai_engine` y `platform_api`), Redis, RustFS (S3 local) + `s3-init` que crea el bucket, motor (`:8080`), `worker` (evaluacion + cola de segundo plano, escalable con `--scale worker=N`), Spring (`:8081`) y consola (`:3000`). En esta maquina Docker corre dentro de WSL (Ubuntu), no hay Docker Desktop.
+
+```bash
+cp .env.docker.example .env.docker      # secretos; .env.docker esta en .gitignore
+wsl -d Ubuntu -u root -- sh -c 'cd /mnt/c/Users/Felipe/Desktop/clasificacion-langchain-demo && docker compose --env-file .env.docker up -d --build'
+```
+
+Migrar una instalacion SQLite existente: `python -m clasificacion_langchain.cli.migrate_sqlite_to_postgres --sqlite <db> --dsn <postgres> --create-missing` (una vez por base: motor y Spring; para el motor agregar `--documents-root`, `--artifacts-root`, `--knowledge-root /app/data/agents_knowledge --index-root /app/data/agents_index`, y despues reconstruir indices). No pisa filas existentes; se puede re-ejecutar. La clave de cifrado de conectores (`data/connections.key`) va en `CONNECTIONS_ENCRYPTION_KEY`.
+
+El motor tambien lee `backend/.env` (claves de proveedores); lo de `.env.docker` y el bloque `environment` del compose tienen prioridad. `backend/docker-compose.yml` es el compose viejo (SQLite) y queda solo como referencia.
 
 ### platform-api (Spring Boot, JDK 21)
 
@@ -93,9 +106,21 @@ npm run lint      # ESLint 9 flat config; no hay script de test
 
 **Las escaleras de fallback son deliberadas.** Backend RAG `auto` → dense OpenAI si hay key, si no TF-IDF; fallas de dense/hybrid caen a TF-IDF en vez de 500. Falla del LLM remoto cae a `ExtractiveAnswerGenerator` con un aviso. Los providers LLM (OpenAI, Anthropic) se llaman con `urllib` crudo; intencionalmente no hay SDK `openai`/`anthropic` en `requirements.txt`.
 
-**Patrón repository/store.** Cada preocupación de persistencia es un `Protocol` con implementaciones InMemory + SQLite + Postgres (o Redis / Local + S3) elegidas por env (`PERSISTENCE_BACKEND`, `CHAT_SESSION_BACKEND`, `DOC_STORAGE_BACKEND`, `EVAL_*`). Para agregar un backend nuevo, implementar el protocol y cablearlo en `runtime/builders.py` / `api/support/runtime_builders.py`, no ramificar dentro de los servicios. Con `DOC_STORAGE_BACKEND=s3`, `RoutedDocumentStorage` tambien persiste los indices `.joblib` en el bucket (`<prefix>/indexes/`) y `AgentService.ensure_index_local()` los baja a disco cuando faltan: en Railway el filesystem es efimero.
+**Claves LLM: cada tenant usa la suya.** `settings/llm_keys.py` decide la clave efectiva: la del tenant (`/settings/llm`) o, solo si `LLM_PLATFORM_KEY_FALLBACK` lo permite (`false` por defecto, `true`, o lista de `company_id`), la de plataforma (`OPENAI_API_KEY`/`ANTHROPIC_API_KEY`). `AgentService._tenant_*_api_key` devuelve esa clave efectiva; chat, reindexado, evaluacion, acciones, voz y flujos corren dentro de `tenant_scope(company_id)`, y las capas bajas (embeddings, generadores, commerce) leen el entorno con `env_key()`, que dentro del scope respeta la politica. Codigo nuevo que llame a un LLM para un tenant: usar la clave efectiva o correr dentro del scope, nunca `os.getenv("OPENAI_API_KEY")` directo. Fuera de un scope (CLI, scripts) la clave del entorno se usa como siempre.
 
-**Contrato Spring ↔ Python** documentado en `platform-api/docs/ai-engine-internal-contract.md`: rutas internas bajo `/internal/ai/*` en `api/routes/internal.py` (las vistas de índice, setup, widget y WhatsApp se comparten con las rutas autenticadas vía `api/support/agent_views.py`), headers `X-Company-Id`, `X-Org-Id`, `X-User-Id`, `X-Request-Id`, y HMAC-SHA256 en `X-Platform-Signature` sobre `timestamp\ncompany_id\norg_id\nuser_id\nrequest_id` (tolerancia ±300s). Cambiar ambos lados juntos; la identidad del tenant debe propagarse sin mapeos con pérdida. Los webhooks de WhatsApp son propiedad de un channel gateway externo; Python solo expone `/internal/ai/media/transcriptions` y `/internal/ai/agents/{id}/chat` para él.
+**Patrón repository/store.** Identidad, agentes, settings LLM y auditoría de chat tienen implementaciones InMemory + SQLite + Postgres propias, elegidas por `PERSISTENCE_BACKEND` en `runtime/builders.py`. El resto de los stores (memoria, conectores, flujos, commerce, skills, voz, coding, uso, evaluación, telemetría) se escriben una sola vez contra la API de sqlite3 y abren la conexión con `persistence/dbapi.connect(path)`: con `PERSISTENCE_BACKEND=postgres` (+ `POSTGRES_DSN`/`DATABASE_URL`) devuelve una conexión Postgres que traduce el dialecto (`?`, `INSERT OR IGNORE/REPLACE`, `IFNULL`, `LIKE`, `MAX(a,b)`, `rowid`, `PRAGMA table_info`, tipos de DDL). SQL nuevo en esos stores debe quedarse en ese subconjunto. Para probar la suite contra Postgres: `DBAPI_TEST_POSTGRES_DSN=postgresql://... python -m pytest backend/tests` (un schema por archivo SQLite de cada test). Sesiones/estado: `CHAT_SESSION_BACKEND`, `AGENT_CHAT_SESSION_BACKEND` (Redis si hay `REDIS_URL`).
+
+**Almacenamiento S3 genérico.** `DOC_STORAGE_BACKEND=s3` + `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT_URL`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE` (los `RUSTFS_*`/`AWS_*` quedan como alias). AWS: sin endpoint (o rol IAM sin claves). GCS: endpoint `https://storage.googleapis.com` + claves HMAC. RustFS/MinIO/R2: su endpoint. Ver `.env.docker.example`. Con `DOC_STORAGE_BACKEND=s3`, `RoutedDocumentStorage` tambien persiste los indices `.joblib` en el bucket (`<prefix>/indexes/`) y `AgentService.ensure_index_local()` los baja a disco cuando faltan: en Railway el filesystem es efimero.
+
+**Trabajo en segundo plano = cola durable.** `operations/background_jobs.py`: con `REDIS_URL` (o `BACKGROUND_JOBS_BACKEND=redis`) la extraccion de memoria y los artefactos de skills se encolan como fila en `background_jobs` (fuente de verdad, via dbapi) + `job_id` en Redis; los consume `cli/worker.py` (servicio `worker`) y, si `BACKGROUND_WORKER_EMBEDDED` no es false, un hilo del motor. `claim()` atomico evita ejecuciones dobles, el barrido reencola lo perdido o colgado y reintenta hasta `BACKGROUND_JOB_MAX_ATTEMPTS`. Los payloads son JSON con ids (el handler recarga el agente) y cada job corre en `tenant_scope`. Sin Redis cada servicio usa su pool de hilos local como antes; `inline` es para tests. Trabajo nuevo en segundo plano: registrar un handler con `jobs.register(kind, fn)`, no abrir otro `ThreadPoolExecutor`.
+
+**Skills genéricas = paquetes de contenido.** `backend/skills/<key>/` (manifiesto `skill.json` + `SKILL.md` + referencias) se exponen como herramientas de lectura del agente vía `clasificacion_langchain/skills/` (`SkillService`, inyectado en `ToolAgent.skills` igual que la memoria). Sumar una skill no requiere código: ver `backend/skills/README.md` y `backend/architecture/SKILL_PACKAGES.md`. Las de salida `html_artifact` responden con un link `/api/public/skill-artifacts/<id>` y generan en segundo plano (Spring corta a 30 s). No confundir con el catálogo de skills del tenant en platform-api (definiciones `http`/`prompt` para nodos de flujo).
+
+**La voz es un canal del agente.** `channels/voice/` (fase 25): `POST /internal/ai/agents/{id}/voice/turn` hace voz → texto → `AgentService.chat(channel="voice")` → texto → voz, así que hereda RAG, memoria, herramientas y skills. Proveedores por env (`VOICE_STT=chileno,openai`: Whisper large-v3 + LoRA chileno de HablaIP en GPU local, solo con `requirements-voice-local.txt`; `VOICE_TTS=edge,openai`). En el canal voice el **rol lo decide la configuración de voz del agente** (`agent_voice_settings`, resolver registrado en `role_knowledge.set_role_resolver`), no el canal. Spring proxea `/agents/{id}/voice/*` con el timeout largo. Clientes: página Agente → Voz de la consola y Jarvis de escritorio (`Desktop/jarvis-voice`, cliente delgado).
+
+**Tareas de código delegadas a un runner local** (`coding/`, fase 26). El agente tiene la herramienta `tarea_de_codigo` (escritura → confirmación) solo si está habilitado (`coding_settings`) y en canales del dueño (`voice`/`internal`, nunca WhatsApp ni widget); `ToolAgent.tools_for(agent, channel)` recibe el canal para eso. El motor solo encola (`coding_jobs`); el runner de Jarvis (`Desktop/jarvis-voice/jarvis_runner.py`) toma la tarea vía `/agents/{id}/coding/*`, corre Claude Code con la cuenta del usuario en un worktree desde una foto de la carpeta, valida y reporta. Nada de push/merge automático.
+
+**Contrato Spring ↔ Python** documentado en `platform-api/docs/ai-engine-internal-contract.md`: rutas internas bajo `/internal/ai/*` en `api/routes/internal.py` (las vistas de índice, setup, widget y WhatsApp se comparten con las rutas autenticadas vía `api/support/agent_views.py`), headers `X-Company-Id`, `X-Org-Id`, `X-User-Id`, `X-Request-Id`, y HMAC-SHA256 en `X-Platform-Signature` sobre `timestamp\ncompany_id\norg_id\nuser_id\nrequest_id` (tolerancia ±300s). Sin `AI_ENGINE_SHARED_SECRET` las rutas internas responden 503, salvo `AI_ENGINE_ALLOW_UNSIGNED_INTERNAL=true` (solo tests/dev). El secreto JWT de Spring se pasa por `APP_AUTH_JWT_SECRET`. Cambiar ambos lados juntos; la identidad del tenant debe propagarse sin mapeos con pérdida. Los webhooks de WhatsApp son propiedad de un channel gateway externo; Python solo expone `/internal/ai/media/transcriptions` y `/internal/ai/agents/{id}/chat` para él.
 
 ## Convenciones que vale saber (más allá de PEP 8)
 
@@ -108,7 +133,6 @@ npm run lint      # ESLint 9 flat config; no hay script de test
 
 ## Desfasajes conocidos a tener en cuenta
 
-- El worker de `backend/docker-compose.yml` corre `python evaluation_worker.py`, pero ese script de raíz se eliminó a favor de `clasificacion_langchain.cli.evaluation_worker`. El worker de Docker está roto hasta que se actualice el comando del compose.
 - Las docs (`backend/README.md`, `backend/CLAUDE.md`) listan los endpoints del backend sin el prefijo `/api` que `api/app.py` sí aplica.
 - `AGENTS.md` menciona `npm run test` para el frontend; ese script no existe.
 - `backend/CLAUDE.md` referencia `docs/whatsapp-checkout-workflow.md`, que ya no existe, y es anterior a varios módulos de `agents/commerce/` (`checkout_resolver.py`, `intent_parser.py`, `extractors.py`, `routing.py`, `widget_payload.py`).

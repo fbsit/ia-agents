@@ -30,6 +30,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -57,6 +58,8 @@ public class AgentsController {
     private static final Logger log = LoggerFactory.getLogger(AgentsController.class);
     private static final long CONVERSATION_STREAM_POLL_MS = 2000;
     private static final long CONVERSATION_STREAM_TIMEOUT_MS = 5 * 60 * 1000;
+    private static final java.util.regex.Pattern EVALUATION_ID_PATTERN =
+        java.util.regex.Pattern.compile("^[A-Za-z0-9_-]{1,64}$");
     private final AiGatewayService aiGatewayService;
     private final ObjectMapper objectMapper;
     private final ScheduledExecutorService conversationStreamScheduler;
@@ -188,7 +191,11 @@ public class AgentsController {
             response.workflow_action(),
             response.cart_action(),
             response.cart_actions(),
-            response.products()
+            response.products(),
+            response.pending_action(),
+            response.tool_calls(),
+            response.display_blocks(),
+            response.memory()
         );
     }
 
@@ -328,6 +335,161 @@ public class AgentsController {
             response.documents_uploaded(),
             response.last_error()
         );
+    }
+
+    @GetMapping("/agents/{agentId}/index/map")
+    public Map<String, Object> getAgentIndexMap(
+        @PathVariable String agentId,
+        @RequestHeader(value = "Authorization", required = false) String authorization,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestParam(value = "company_id", required = false) String companyId,
+        @RequestParam(value = "org_id", required = false) String orgId
+    ) {
+        return aiGatewayService.getAgentIndexMap(authorization, requestId, agentId, companyId, orgId);
+    }
+
+    // --- Evaluacion RAG (proxy a /internal/ai/agents/{agentId}/evaluation/...) ---
+
+    private static String requireEvaluationId(String value, String field) {
+        if (value == null || !EVALUATION_ID_PATTERN.matcher(value).matches()) {
+            throw new IllegalArgumentException(field + " invalido");
+        }
+        return value;
+    }
+
+    private Object evaluationProxy(
+        String authorization,
+        String requestId,
+        String agentId,
+        String companyId,
+        String orgId,
+        String method,
+        String subPath,
+        Map<String, Object> body
+    ) {
+        requireEvaluationId(agentId, "agent_id");
+        return aiGatewayService.agentEvaluation(
+            authorization,
+            requestId,
+            agentId,
+            companyId,
+            orgId,
+            method,
+            subPath,
+            body
+        );
+    }
+
+    @GetMapping("/agents/{agentId}/evaluation/dataset")
+    public Object listAgentEvaluationDataset(
+        @PathVariable String agentId,
+        @RequestHeader(value = "Authorization", required = false) String authorization,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestParam(value = "company_id", required = false) String companyId,
+        @RequestParam(value = "org_id", required = false) String orgId
+    ) {
+        return evaluationProxy(authorization, requestId, agentId, companyId, orgId, "GET", "dataset", null);
+    }
+
+    @PostMapping("/agents/{agentId}/evaluation/dataset")
+    public Object createAgentEvaluationCase(
+        @PathVariable String agentId,
+        @RequestBody(required = false) Map<String, Object> body,
+        @RequestHeader(value = "Authorization", required = false) String authorization,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestParam(value = "company_id", required = false) String companyId,
+        @RequestParam(value = "org_id", required = false) String orgId
+    ) {
+        return evaluationProxy(authorization, requestId, agentId, companyId, orgId, "POST", "dataset", body == null ? Map.of() : body);
+    }
+
+    @PutMapping("/agents/{agentId}/evaluation/dataset/{caseId}")
+    public Object updateAgentEvaluationCase(
+        @PathVariable String agentId,
+        @PathVariable String caseId,
+        @RequestBody(required = false) Map<String, Object> body,
+        @RequestHeader(value = "Authorization", required = false) String authorization,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestParam(value = "company_id", required = false) String companyId,
+        @RequestParam(value = "org_id", required = false) String orgId
+    ) {
+        String path = "dataset/" + requireEvaluationId(caseId, "case_id");
+        return evaluationProxy(authorization, requestId, agentId, companyId, orgId, "PUT", path, body == null ? Map.of() : body);
+    }
+
+    @DeleteMapping("/agents/{agentId}/evaluation/dataset/{caseId}")
+    public Object deleteAgentEvaluationCase(
+        @PathVariable String agentId,
+        @PathVariable String caseId,
+        @RequestHeader(value = "Authorization", required = false) String authorization,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestParam(value = "company_id", required = false) String companyId,
+        @RequestParam(value = "org_id", required = false) String orgId
+    ) {
+        String path = "dataset/" + requireEvaluationId(caseId, "case_id");
+        return evaluationProxy(authorization, requestId, agentId, companyId, orgId, "DELETE", path, null);
+    }
+
+    @PostMapping("/agents/{agentId}/evaluation/dataset/generate")
+    public Object generateAgentEvaluationCases(
+        @PathVariable String agentId,
+        @RequestBody(required = false) Map<String, Object> body,
+        @RequestHeader(value = "Authorization", required = false) String authorization,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestParam(value = "company_id", required = false) String companyId,
+        @RequestParam(value = "org_id", required = false) String orgId
+    ) {
+        return evaluationProxy(authorization, requestId, agentId, companyId, orgId, "POST", "dataset/generate", body == null ? Map.of() : body);
+    }
+
+    @PostMapping("/agents/{agentId}/evaluation/dataset/sample-conversations")
+    public Object sampleAgentEvaluationConversations(
+        @PathVariable String agentId,
+        @RequestBody(required = false) Map<String, Object> body,
+        @RequestHeader(value = "Authorization", required = false) String authorization,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestParam(value = "company_id", required = false) String companyId,
+        @RequestParam(value = "org_id", required = false) String orgId
+    ) {
+        return evaluationProxy(authorization, requestId, agentId, companyId, orgId, "POST", "dataset/sample-conversations", body == null ? Map.of() : body);
+    }
+
+    @GetMapping("/agents/{agentId}/evaluation/runs")
+    public Object listAgentEvaluationRuns(
+        @PathVariable String agentId,
+        @RequestParam(value = "limit", required = false) Integer limit,
+        @RequestHeader(value = "Authorization", required = false) String authorization,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestParam(value = "company_id", required = false) String companyId,
+        @RequestParam(value = "org_id", required = false) String orgId
+    ) {
+        String path = limit == null ? "runs" : "runs?limit=" + Math.max(1, Math.min(limit, 200));
+        return evaluationProxy(authorization, requestId, agentId, companyId, orgId, "GET", path, null);
+    }
+
+    @PostMapping("/agents/{agentId}/evaluation/runs")
+    public Object startAgentEvaluationRun(
+        @PathVariable String agentId,
+        @RequestBody(required = false) Map<String, Object> body,
+        @RequestHeader(value = "Authorization", required = false) String authorization,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestParam(value = "company_id", required = false) String companyId,
+        @RequestParam(value = "org_id", required = false) String orgId
+    ) {
+        return evaluationProxy(authorization, requestId, agentId, companyId, orgId, "POST", "runs", body == null ? Map.of() : body);
+    }
+
+    @GetMapping("/agents/{agentId}/evaluation/runs/{runId}")
+    public Object getAgentEvaluationRun(
+        @PathVariable String agentId,
+        @PathVariable String runId,
+        @RequestHeader(value = "Authorization", required = false) String authorization,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestParam(value = "company_id", required = false) String companyId,
+        @RequestParam(value = "org_id", required = false) String orgId
+    ) {
+        String path = "runs/" + requireEvaluationId(runId, "run_id");
+        return evaluationProxy(authorization, requestId, agentId, companyId, orgId, "GET", path, null);
     }
 
     @PostMapping(value = "/agents/{agentId}/documents", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

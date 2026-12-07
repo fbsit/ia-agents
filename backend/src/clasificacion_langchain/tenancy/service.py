@@ -59,6 +59,31 @@ class TenancyService:
         )
         return organization, membership
 
+    def ensure_gateway_organization(self, org_id: str, company_id: str) -> OrganizationRecord | None:
+        """Registra la organizacion que trae el gateway (Spring) si el motor no la conoce.
+
+        En Option A las organizaciones las crea platform-api; el motor solo recibe su identidad
+        por headers firmados (HMAC). Se replica con el mismo org_id y company_id, sin mapeos.
+        Devuelve None si el org_id ya existe con otro company_id o el company_id ya pertenece
+        a otra organizacion (eso es un conflicto, no algo a corregir aca).
+        """
+        clean_org_id = (org_id or "").strip()
+        clean_company_id = (company_id or "").strip().lower()
+        if not clean_org_id or not clean_company_id:
+            return None
+        existing = self.organization_repository.get_organization(clean_org_id)
+        if existing is not None:
+            return existing if existing.company_id == clean_company_id else None
+        if self.organization_repository.get_organization_by_company_id(clean_company_id) is not None:
+            return None
+        try:
+            return self.organization_repository.create_organization(
+                name=clean_company_id, company_id=clean_company_id, org_id=clean_org_id
+            )
+        except ValueError:  # carrera: otro request la creo primero
+            existing = self.organization_repository.get_organization(clean_org_id)
+            return existing if existing is not None and existing.company_id == clean_company_id else None
+
     def resolve_company_id(
         self,
         principal: AuthPrincipal,

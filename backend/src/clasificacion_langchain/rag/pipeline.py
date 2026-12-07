@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from clasificacion_langchain.analytics.llm_usage import retrieval_timer
 from clasificacion_langchain.rag.dense_index import DenseVectorIndex
 from clasificacion_langchain.rag.hybrid_index import HybridVectorIndex
 from clasificacion_langchain.rag.chunking import chunk_documents
@@ -23,6 +24,7 @@ from clasificacion_langchain.rag.vector_index import TfidfVectorIndex
 from clasificacion_langchain.settings.service import TenantLlmSettingsService
 from clasificacion_langchain.settings.sqlite_store import SQLiteTenantLlmSettingsStore
 from clasificacion_langchain.settings.service import TenantLlmSettingsStore
+from clasificacion_langchain.settings.llm_keys import env_key
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +65,7 @@ class RAGPipeline:
         openai_api_key: str | None = None,
         anthropic_api_key: str | None = None,
     ) -> "RAGPipeline":
-        index = load_index(index_path)
+        index = load_index(index_path, api_key=openai_api_key)
         generator: AnswerGenerator
         remote_generator = build_remote_generator(
             model=openai_model,
@@ -102,12 +104,13 @@ class RAGPipeline:
         # necesita el generador. Para buscar en el indice hay que usar solo la consulta del
         # usuario: con TF-IDF el bloque de contexto domina el vector y devuelve chunks
         # irrelevantes (siempre el mismo) sin importar la pregunta.
-        chunks = self.index.search(
-            query=(retrieval_query or query),
-            company_id=company_id,
-            top_k=top_k,
-            min_score=min_score,
-        )
+        with retrieval_timer():
+            chunks = self.index.search(
+                query=(retrieval_query or query),
+                company_id=company_id,
+                top_k=top_k,
+                min_score=min_score,
+            )
 
         generator = self.generator
         if generation_provider or generation_model or use_openai_generation is not None:
@@ -250,7 +253,7 @@ def build_and_save_index(
     auto_requested = requested_backend == "auto"
     selected_backend = requested_backend
     if selected_backend == "auto":
-        key_available = bool(openai_api_key or os.getenv("OPENAI_API_KEY", ""))
+        key_available = bool(openai_api_key or env_key("openai"))
         selected_backend = "dense_openai" if key_available else "tfidf"
 
     documents = load_company_documents(knowledge_dir)

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import urllib.error
 import urllib.request
 from uuid import uuid4
@@ -77,8 +76,9 @@ def transcribe_audio_bytes(
     filename: str,
     mime_type: str | None,
     language_hint: str | None,
+    api_key: str | None,
 ) -> MediaTranscriptionPayload:
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    """Transcribe con la clave efectiva del tenant (la suya o la de plataforma si la politica lo permite)."""
     if not api_key:
         logger.warning("[transcribe] openai_api_key_missing")
         raise HTTPException(status_code=503, detail="openai_api_key_missing")

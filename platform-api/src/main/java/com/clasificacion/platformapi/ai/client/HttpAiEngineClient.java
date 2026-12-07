@@ -29,6 +29,7 @@ import com.clasificacion.platformapi.ai.contract.AiMediaTranscriptionRequest;
 import com.clasificacion.platformapi.ai.contract.AiMediaTranscriptionResponse;
 import com.clasificacion.platformapi.ai.contract.AiTenantLlmSettingsResponse;
 import com.clasificacion.platformapi.ai.contract.AiTenantLlmSettingsUpdateRequest;
+import com.clasificacion.platformapi.ai.contract.AiFlowDebugRequest;
 import com.clasificacion.platformapi.ai.contract.AiRuntimeExecuteRequest;
 import com.clasificacion.platformapi.ai.contract.AiRuntimeExecuteResponse;
 import com.clasificacion.platformapi.ai.exception.AiEngineException;
@@ -36,12 +37,16 @@ import com.clasificacion.platformapi.ai.service.AiRequestContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -50,7 +55,10 @@ import org.springframework.web.client.RestClientResponseException;
 @Component
 public class HttpAiEngineClient implements AiEngineClient {
     private static final Logger log = LoggerFactory.getLogger(HttpAiEngineClient.class);
+    private static final long EVALUATION_READ_TIMEOUT_MS = 180_000L;
     private final RestClient restClient;
+    /** Cliente con timeout de lectura extendido para la evaluacion RAG (generacion con LLM juez). */
+    private final RestClient evaluationRestClient;
     private final ObjectMapper objectMapper;
     private final AiEngineProperties properties;
 
@@ -69,6 +77,16 @@ public class HttpAiEngineClient implements AiEngineClient {
         this.restClient = restClientBuilder
             .baseUrl(properties.baseUrl())
             .requestFactory(requestFactory)
+            .build();
+
+        SimpleClientHttpRequestFactory evaluationRequestFactory = new SimpleClientHttpRequestFactory();
+        evaluationRequestFactory.setConnectTimeout((int) properties.connectTimeout().toMillis());
+        evaluationRequestFactory.setReadTimeout(
+            (int) Math.max(properties.readTimeout().toMillis(), EVALUATION_READ_TIMEOUT_MS)
+        );
+        this.evaluationRestClient = restClientBuilder.clone()
+            .baseUrl(properties.baseUrl())
+            .requestFactory(evaluationRequestFactory)
             .build();
     }
 
@@ -233,6 +251,20 @@ public class HttpAiEngineClient implements AiEngineClient {
                 .headers(headers -> enrichHeaders(headers, context))
                 .retrieve()
                 .body(AiAgentIndexStatusResponse.class);
+        } catch (RestClientResponseException exc) {
+            throw mapError(exc);
+        }
+    }
+
+    @Override
+    public Map<String, Object> getAgentIndexMap(AiRequestContext context, String agentId) {
+        String uri = buildUri("/internal/ai/agents/" + agentId + "/index/map");
+        try {
+            return restClient.get()
+                .uri(uri)
+                .headers(headers -> enrichHeaders(headers, context))
+                .retrieve()
+                .body(new ParameterizedTypeReference<Map<String, Object>>() {});
         } catch (RestClientResponseException exc) {
             throw mapError(exc);
         }
@@ -430,6 +462,24 @@ public class HttpAiEngineClient implements AiEngineClient {
     }
 
     @Override
+    public AiRuntimeExecuteResponse debugFlow(
+        AiRequestContext context,
+        AiFlowDebugRequest payload
+    ) {
+        String uri = buildUri("/internal/ai/runtime/flows/debug");
+        try {
+            return restClient.post()
+                .uri(uri)
+                .headers(headers -> enrichHeaders(headers, context))
+                .body(payload)
+                .retrieve()
+                .body(AiRuntimeExecuteResponse.class);
+        } catch (RestClientResponseException exc) {
+            throw mapError(exc);
+        }
+    }
+
+    @Override
     public List<AiConversationSummaryResponse> listConversations(
         AiRequestContext context,
         String agentId,
@@ -515,6 +565,62 @@ public class HttpAiEngineClient implements AiEngineClient {
                 .headers(headers -> enrichHeaders(headers, context))
                 .retrieve()
                 .body(AiConversationStatusResponse.class);
+        } catch (RestClientResponseException exc) {
+            throw mapError(exc);
+        }
+    }
+
+    @Override
+    public Object agentEvaluation(
+        AiRequestContext context,
+        String method,
+        String agentId,
+        String subPath,
+        Map<String, Object> body
+    ) {
+        String uri = buildUri("/internal/ai/agents/" + agentId + "/evaluation/" + subPath);
+        HttpMethod httpMethod = HttpMethod.valueOf(method);
+        try {
+            RestClient.RequestBodySpec spec = evaluationRestClient.method(httpMethod)
+                .uri(uri)
+                .headers(headers -> enrichHeaders(headers, context));
+            if (body != null && (httpMethod == HttpMethod.POST || httpMethod == HttpMethod.PUT)) {
+                spec = spec.contentType(MediaType.APPLICATION_JSON).body(body);
+            }
+            return spec.retrieve().body(Object.class);
+        } catch (RestClientResponseException exc) {
+            throw mapError(exc);
+        }
+    }
+
+    @Override
+    public Object internalGet(AiRequestContext context, String pathAndQuery) {
+        String uri = buildUri("/internal/ai" + pathAndQuery);
+        try {
+            return restClient.get()
+                .uri(java.net.URI.create(properties.baseUrl().replaceAll("/+$", "") + uri))
+                .headers(headers -> enrichHeaders(headers, context))
+                .retrieve()
+                .body(Object.class);
+        } catch (RestClientResponseException exc) {
+            throw mapError(exc);
+        }
+    }
+
+    @Override
+    public Object internalRequest(AiRequestContext context, String method, String pathAndQuery, Object body) {
+        String uri = buildUri("/internal/ai" + pathAndQuery);
+        HttpMethod httpMethod = HttpMethod.valueOf(method);
+        // Fase 25: un turno de voz (transcribir + chat con herramientas + sintetizar) puede pasar los 30 s del timeout normal.
+        RestClient client = pathAndQuery.contains("/voice/") ? evaluationRestClient : restClient;
+        try {
+            RestClient.RequestBodySpec spec = client.method(httpMethod)
+                .uri(java.net.URI.create(properties.baseUrl().replaceAll("/+$", "") + uri))
+                .headers(headers -> enrichHeaders(headers, context));
+            if (body != null && (httpMethod == HttpMethod.POST || httpMethod == HttpMethod.PUT)) {
+                spec = spec.contentType(MediaType.APPLICATION_JSON).body(body);
+            }
+            return spec.retrieve().body(Object.class);
         } catch (RestClientResponseException exc) {
             throw mapError(exc);
         }

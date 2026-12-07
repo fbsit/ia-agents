@@ -1,0 +1,8 @@
+# Opcional: voz a texto LOCAL con el modelo chileno (hablaip/whisper-large-v3-chileno-lora), solo donde haya GPU.
+# No va en Railway (sin GPU): alli VOICE_STT=openai.
+#   .venv\Scripts\python -m pip install torch --index-url https://download.pytorch.org/whl/cu128   # RTX serie 50 = CUDA 12.8+
+#   .venv\Scripts\python -m pip install -r requirements-voice-local.txt
+# Luego en .env: VOICE_STT=chileno,openai
+transformers>=4.45
+peft>=0.13
+accelerate>=1.0

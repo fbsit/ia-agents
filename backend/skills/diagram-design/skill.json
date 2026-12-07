@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "key": "diagram-design",
+  "version": "1.2.0",
+  "name": "Diagramas editoriales",
+  "summary": "Genera diagramas de arquitectura, flujo, secuencia, estados, línea de tiempo o despliegue como una página HTML + SVG con diseño editorial, y responde con el link.",
+  "category": "visual",
+  "icon": "pi-sitemap",
+  "upstream": {
+    "repo": "https://github.com/cathrynlavery/diagram-design",
+    "commit": "67dbb00176980741a909c84c124f86ef91bbf546",
+    "license": "MIT"
+  },
+  "tool": {
+    "name": "crear_diagrama",
+    "description": "Crea un diagrama visual (pagina HTML con SVG) y devuelve un link para abrirlo. Usala SOLO cuando el usuario pida explicitamente un diagrama, esquema o dibujo de una arquitectura, flujo, proceso, secuencia de mensajes, estados, linea de tiempo o despliegue. En 'contenido' describe con detalle los componentes, pasos y relaciones reales (usa el conocimiento del agente; no inventes). La generacion tarda alrededor de un minuto: entrega el link al usuario y avisale que se esta generando.",
+    "side_effect": "read",
+    "params": [
+      {
+        "name": "tipo",
+        "type": "enum",
+        "required": true,
+        "description": "Tipo de diagrama",
+        "enum": [
+          "arquitectura",
+          "flujo",
+          "secuencia",
+          "estados",
+          "linea_de_tiempo",
+          "despliegue"
+        ]
+      },
+      {
+        "name": "titulo",
+        "type": "string",
+        "required": true,
+        "description": "Titulo corto del diagrama (maximo 60 caracteres)"
+      },
+      {
+        "name": "contenido",
+        "type": "string",
+        "required": true,
+        "multiline": true,
+        "description": "Descripcion completa: componentes o pasos, relaciones, etiquetas y cual es el elemento principal"
+      },
+      {
+        "name": "tema",
+        "type": "enum",
+        "required": false,
+        "description": "Tema visual (por defecto claro)",
+        "enum": [
+          "claro",
+          "oscuro"
+        ]
+      }
+    ]
+  },
+  "prompt": {
+    "instructions": "SKILL.md",
+    "always": [
+      "references/tokens.md",
+      "references/primitives-core.md"
+    ],
+    "select": {
+      "param": "tipo",
+      "options": {
+        "arquitectura": [
+          "references/type-architecture.md",
+          "assets/example-architecture.html"
+        ],
+        "flujo": [
+          "references/type-flowchart.md",
+          "assets/example-flowchart.html"
+        ],
+        "secuencia": [
+          "references/type-sequence.md",
+          "assets/example-sequence.html"
+        ],
+        "estados": [
+          "references/type-state.md"
+        ],
+        "linea_de_tiempo": [
+          "references/type-timeline.md"
+        ],
+        "despliegue": [
+          "references/type-deployment.md",
+          "assets/example-architecture.html"
+        ]
+      }
+    }
+  },
+  "model": {
+    "tier": "high",
+    "max_output_tokens": 16000,
+    "timeout_seconds": 240
+  },
+  "output": {
+    "kind": "html_artifact",
+    "title_param": "titulo",
+    "max_bytes": 400000,
+    "checks": [
+      "svg_geometry",
+      "svg_node_spacing",
+      "svg_bounds",
+      "svg_coverage",
+      "plan_conformance"
+    ],
+    "max_repairs": 2
+  }
+}

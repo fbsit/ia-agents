@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from pathlib import Path
 import shutil
+from typing import Callable
 
 from clasificacion_langchain.agents.repository import AgentRecord
 from clasificacion_langchain.rag.loaders import load_text_content
@@ -23,6 +25,35 @@ class RoleContext:
     runtime_context: str
 
 
+# Fase 25: el agente decide su rol en canales configurables (hoy: voice, via VoiceService.role_for).
+# Devuelve None para dejar la regla por canal.
+RoleResolver = Callable[[AgentRecord, "str | None"], "str | None"]
+_ROLE_RESOLVER: RoleResolver | None = None
+KNOWN_ROLES = {"whatsapp_seller", "web_support_seller", "personal_assistant"}
+
+
+def set_role_resolver(resolver: RoleResolver | None) -> None:
+    global _ROLE_RESOLVER
+    _ROLE_RESOLVER = resolver
+
+
+def resolve_role(agent: AgentRecord, channel: str | None) -> str:
+    if _ROLE_RESOLVER is not None:
+        try:
+            chosen = _ROLE_RESOLVER(agent, channel)
+        except Exception:  # noqa: BLE001 - una configuracion rota no debe tumbar el chat
+            chosen = None
+        if chosen in KNOWN_ROLES:
+            return chosen
+    return role_for_channel(channel)
+
+
+VOICE_RUNTIME_NOTE = (
+    " Estas respondiendo por voz: tu respuesta se lee en voz alta. Responde en 1 a 3 frases naturales, "
+    "sin listas, tablas, markdown ni URLs; si hay detalle largo, resume y ofrece dejarlo en pantalla."
+)
+
+
 def role_for_channel(channel: str | None) -> str:
     normalized = (channel or "api").strip().lower()
     if "whatsapp" in normalized:
@@ -33,7 +64,7 @@ def role_for_channel(channel: str | None) -> str:
 
 
 def build_role_context(agent: AgentRecord, channel: str | None) -> RoleContext:
-    role_key = role_for_channel(channel)
+    role_key = resolve_role(agent, channel)
     system_rules = _load_role_rules(role_key)
     channel_name = (channel or "api").strip() or "api"
 
@@ -66,6 +97,11 @@ def build_role_context(agent: AgentRecord, channel: str | None) -> RoleContext:
             "Debes responder con precision comercial, usar tools primero y orientar la compra web sin "
             "inventar un cierre conversacional fuera del canal."
         )
+
+    if channel_name.lower() == "voice" and role_key != "personal_assistant":
+        runtime_context = re.sub(r"Canal actual: [\w-]+\.", "Canal actual: voice.", runtime_context) + VOICE_RUNTIME_NOTE
+    elif channel_name.lower() == "voice":
+        runtime_context += VOICE_RUNTIME_NOTE
 
     base_objective = (agent.objective or "").strip()
     merged_objective = role_objective if not base_objective else f"{role_objective} Objetivo adicional del tenant: {base_objective}"
