@@ -11,6 +11,7 @@ from clasificacion_langchain.api.schemas import (
     AgentChatRequestPayload,
     AgentChatResponsePayload,
     AgentDocumentPayload,
+    AgentFeedbackCreatePayload,
     AgentFeedbackSummaryPayload,
     AgentIndexPayload,
     AgentIndexStatusPayload,
@@ -32,6 +33,9 @@ from clasificacion_langchain.api.schemas import (
     MediaTranscriptionRequestPayload,
     MediaTranscriptionPayload,
     AgentUpdatePayload,
+    RagDecisionCreatePayload,
+    RagDecisionRecordPayload,
+    RetrievalComparisonPayload,
     TenantLlmSettingsPayload,
     TenantLlmSettingsUpdatePayload,
 )
@@ -46,7 +50,11 @@ from clasificacion_langchain.rag.index_map import build_index_map_from_path
 from clasificacion_langchain.rag.index_map import empty_map as empty_index_map
 from clasificacion_langchain.api.support.agent_views import (
     index_status_payload,
+    rag_decision_history_payload,
     rebuild_index_payload,
+    record_feedback_payload,
+    retrieval_comparison_payload,
+    save_rag_decision_payload,
     setup_status_payload,
     whatsapp_validation_payload,
     whatsapp_webhook_url,
@@ -611,6 +619,44 @@ def internal_feedback_summary(
     runtime = get_runtime(request)
     summary = runtime.feedback_service.summary(agent.company_id, agent.agent_id, since_days=days)
     return to_agent_feedback_summary_payload(summary)
+
+
+@router.post("/agents/{agent_id}/feedback", response_model=AgentFeedbackSummaryPayload)
+def internal_record_feedback(
+    payload: AgentFeedbackCreatePayload,
+    request: Request,
+    agent=Depends(internal_agent),
+) -> AgentFeedbackSummaryPayload:
+    return record_feedback_payload(get_runtime(request), agent, payload)
+
+
+# --- Retrieval (comparacion de backends y decisiones RAG) -----------------
+
+
+@router.get("/agents/{agent_id}/retrieval/compare", response_model=RetrievalComparisonPayload)
+def internal_compare_retrieval(
+    request: Request,
+    agent=Depends(internal_agent),
+    since_days: int = Query(default=30, ge=1, le=365),
+) -> RetrievalComparisonPayload:
+    return retrieval_comparison_payload(get_runtime(request), agent, since_days)
+
+
+@router.post("/agents/{agent_id}/retrieval/decision", response_model=RagDecisionRecordPayload)
+def internal_save_rag_decision(
+    payload: RagDecisionCreatePayload,
+    request: Request,
+    agent=Depends(internal_agent),
+) -> RagDecisionRecordPayload:
+    return save_rag_decision_payload(get_runtime(request), agent, payload)
+
+
+@router.get("/agents/{agent_id}/retrieval/decision-history", response_model=list[RagDecisionRecordPayload])
+def internal_rag_decision_history(
+    request: Request,
+    agent=Depends(internal_agent),
+) -> list[RagDecisionRecordPayload]:
+    return rag_decision_history_payload(get_runtime(request), agent)
 
 
 # --- Media ----------------------------------------------------------------
