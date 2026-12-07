@@ -11,6 +11,8 @@ public record AgentIndexStatusResponse(
     int documents_failed,
     int documents_uploaded,
     String last_error,
-    AiAgentIndexBuildResponse latest_build
+    AiAgentIndexBuildResponse latest_build,
+    // Alta del agente: desde su creacion hasta el primer indice listo (null si nunca termino uno).
+    Long time_to_ready_ms
 ) {
 }

@@ -337,7 +337,8 @@ public class AgentsController {
             response.documents_failed(),
             response.documents_uploaded(),
             response.last_error(),
-            response.latest_build()
+            response.latest_build(),
+            response.time_to_ready_ms()
         );
     }
 

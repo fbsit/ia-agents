@@ -224,11 +224,12 @@ class AgentProxyAndRolesApiTest extends ApiTestSupport {
         var build = new AiAgentIndexBuildResponse("b1", "a1", "running", "tfidf", 3, null, null,
             "2026-12-07T10:00:00Z", "2026-12-07T10:00:01Z", null, null);
         when(aiEngineClient.getAgentIndexStatus(any(), eq("a1")))
-            .thenReturn(new AiAgentIndexStatusResponse("a1", true, "2026-12-06T10:00:00Z", 3, 3, 0, 0, null, build));
+            .thenReturn(new AiAgentIndexStatusResponse("a1", true, "2026-12-06T10:00:00Z", 3, 3, 0, 0, null, build, 240000L));
 
         mvc.perform(get("/agents/a1/index/status").param("org_id", orgId).header("Authorization", operator))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.latest_build.build_id").value("b1"))
-            .andExpect(jsonPath("$.latest_build.status").value("running"));
+            .andExpect(jsonPath("$.latest_build.status").value("running"))
+            .andExpect(jsonPath("$.time_to_ready_ms").value(240000));
     }
 }
