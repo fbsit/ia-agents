@@ -381,6 +381,11 @@ export default function AgentMetricsPage() {
         : { left: `${peakPct}%` };
   const labelEvery = Math.max(1, Math.ceil(timeline.rows.length / 6));
   const bucketLabel = (ts: number) => {
+    // Hora local: sin la hora del navegador (now = 0 en el render del servidor, que corre en UTC) no se pinta,
+    // o el texto del servidor y el del navegador difieren y React falla al hidratar (#418).
+    if (!now) {
+      return "";
+    }
     const d = new Date(ts);
     return rangeMeta.bucketMs === 3_600_000
       ? `${String(d.getHours()).padStart(2, "0")}:00`
