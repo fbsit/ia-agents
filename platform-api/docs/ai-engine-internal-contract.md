@@ -268,6 +268,20 @@ Las rutas `/platform/*` se firman con `X-Company-Id: __platform__` y `X-Org-Id: 
 cualquier otro tenant. Los webhooks de pago no pasan por Spring: `POST {motor publico}/api/public/billing/webhooks/stripe|mercadopago`.
 Propiedad nueva: `app.platform.admin-emails` (`PLATFORM_ADMIN_EMAILS`).
 
+## Biblioteca de conocimiento (Spring -> Python)
+
+| Spring | Motor |
+|---|---|
+| `GET /agents/{id}/library` | `GET /internal/ai/agents/{id}/library` (ajustes, tokens sin secreto, por revisar, publicadas, aportes, `mcp_url`) |
+| `PUT /agents/{id}/library/settings` | `{enabled, review_threshold}` |
+| `POST /agents/{id}/library/tokens` | `{label}` -> incluye `token` una sola vez |
+| `POST /agents/{id}/library/tokens/{tokenId}/revoke` | |
+| `POST /agents/{id}/library/contributions` | `{text, project?, author?}` aporte manual (mismo clasificador) |
+| `GET /agents/{id}/library/entries/{entryId}` | detalle con historial |
+| `POST /agents/{id}/library/entries/{entryId}/approve\|update\|discard` | `{title?, kind?, system?, tags?, summary?, body?}` |
+
+El MCP de los developers no pasa por Spring: `POST /api/public/library/mcp` en el motor, autenticado con el token `bib_...` (Bearer).
+
 ## Roles y miembros (solo Spring)
 
 Los roles viven en `memberships.role` de platform-api y no viajan al motor (las rutas internas

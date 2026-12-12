@@ -67,6 +67,14 @@ public final class AuditActionResolver {
         rule("POST", "/connections/(gmail|slack)/authorize", "connection.authorize", "connection", 0, null),
         rule("PUT", "/agents/" + ID + "/tools", "agent.tools.update", "agent", 1, null),
         rule("PUT", "/agents/" + ID + "/voice/config", "agent.voice.update", "agent", 1, null),
+        // Biblioteca de conocimiento.
+        rule("PUT", "/agents/" + ID + "/library/settings", "agent.library.settings.update", "agent", 1, null),
+        rule("POST", "/agents/" + ID + "/library/tokens", "agent.library.token.create", "agent", 1, "token_id"),
+        rule("POST", "/agents/" + ID + "/library/tokens/" + ID + "/revoke", "agent.library.token.revoke", "library_token", 2, null),
+        rule("POST", "/agents/" + ID + "/library/contributions", "agent.library.contribute", "agent", 1, null),
+        rule("POST", "/agents/" + ID + "/library/entries/" + ID + "/approve", "agent.library.entry.approve", "library_entry", 2, null),
+        rule("POST", "/agents/" + ID + "/library/entries/" + ID + "/update", "agent.library.entry.update", "library_entry", 2, null),
+        rule("POST", "/agents/" + ID + "/library/entries/" + ID + "/discard", "agent.library.entry.discard", "library_entry", 2, null),
         // Fase 24: WhatsApp como conexion del tenant.
         rule("POST", "/connections/whatsapp", "whatsapp.connection.create", "whatsapp_connection", 0, "connection_id"),
         rule("PUT", "/connections/whatsapp/" + ID, "whatsapp.connection.update", "whatsapp_connection", 1, null),

@@ -73,6 +73,8 @@ class RuntimeContainer:
     voice_service: Any = None
     # Fase 26: tareas de codigo delegadas al runner local del dueno.
     coding_service: Any = None
+    # Biblioteca de conocimiento (library/): aportes de developers por MCP.
+    library_service: Any = None
     # Tope de gasto mensual por agente (usage/budget.py).
     budget_service: Any = None
     # Planes, cobro y limites por empresa (billing/).
@@ -219,6 +221,12 @@ def build_runtime() -> RuntimeContainer:
 
         logging.getLogger(__name__).warning("coding_disabled detail=%s", exc)
     try:
+        container.library_service = build_library_service(container)
+    except Exception as exc:  # noqa: BLE001 - sin biblioteca el chat sigue igual
+        import logging
+
+        logging.getLogger(__name__).warning("library_disabled detail=%s", exc)
+    try:
         container.skill_service = build_skill_service(container)
     except Exception as exc:  # noqa: BLE001 - sin skills el chat sigue igual
         import logging
@@ -341,6 +349,27 @@ def attach_background_jobs(container: RuntimeContainer) -> None:
     if embedded_background_worker_enabled():
         jobs.start_embedded_worker()
     logging.getLogger(__name__).info("background_jobs_ready mode=%s kinds=%s", jobs.mode, ",".join(sorted(jobs.handlers)))
+
+
+def build_library_service(container: RuntimeContainer) -> Any:
+    """Biblioteca: el agente clasifica aportes con el LLM del tenant y los publica como documentos (reindexado asincrono)."""
+    from clasificacion_langchain.library import LibraryService, LibraryStore
+
+    agent_service = container.agent_service
+    store = LibraryStore(sqlite_db_path())
+
+    def llm_factory(agent: Any):
+        client = agent_service.tool_client_for(agent, agent.company_id)
+        if client is None:
+            return None
+        return lambda system, user: client.complete(system, [{"role": "user", "content": user}], None).text
+
+    def reindex(agent: Any) -> Any:
+        builds = container.index_build_service
+        return builds.start(agent) if builds is not None else agent_service.rebuild_index(agent)
+
+    agent_service.agent_deleted_hooks = (*agent_service.agent_deleted_hooks, lambda agent: store.delete_agent(agent.agent_id))
+    return LibraryService(store, agent_service, llm_factory=llm_factory, reindex=reindex)
 
 
 def build_index_build_service(container: RuntimeContainer) -> Any:
