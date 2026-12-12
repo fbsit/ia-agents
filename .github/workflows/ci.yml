@@ -3,8 +3,7 @@
 # - motor-tests: suite completa sobre SQLite (default) y sobre Postgres (DBAPI_TEST_POSTGRES_DSN), como produccion.
 # - platform-api: tests de Spring Boot + empaquetado.
 # - images: construye las imagenes Docker del motor y de Spring (no publica).
-# - console: lint + build de la consola. `frontend/` es un repo anidado sin remoto: el job se salta hasta que
-#   el submodulo tenga remoto (`git submodule add <url> frontend`, que crea .gitmodules).
+# - console: lint + build de la consola (`frontend/`, parte del monorepo).
 name: ci
 
 on:
@@ -116,7 +115,7 @@ jobs:
         run: |
           if [ -f frontend/package.json ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else
             echo "ok=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::frontend/ no tiene remoto (submodulo sin .gitmodules): se salta lint y build de la consola."
+            echo "::warning::no hay frontend/package.json: se salta lint y build de la consola."
           fi
       - uses: actions/setup-node@v4
         if: steps.has.outputs.ok == 'true'

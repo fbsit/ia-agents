@@ -1,0 +1,283 @@
+/* Fase 25: Tenant > Conexiones como tarjetas iguales (cc-*): dos por fila en escritorio (6/6 de la grilla de 12),
+   ancho completo bajo 1024px; misma anatomia (cabecera, datos clave, acciones, guia plegable) y formularios largos
+   en un panel lateral para que las tarjetas de una fila tengan el mismo alto. */
+.tc-grid.cc-grid {
+  align-items: stretch;
+  grid-auto-rows: auto;
+}
+
+.cc-grid > .cc-card {
+  grid-column: span 6;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 20px;
+  border-radius: var(--ds-radius-lg, 12px);
+  border: 1px solid var(--ds-border);
+  border-top: 2px solid var(--ds-border-strong);
+  background: var(--ds-surface-1);
+}
+
+.cc-card > .cc-foot {
+  margin-top: auto;
+}
+
+.cc-card--rose {
+  border-top-color: rgba(239, 68, 68, 0.55) !important;
+}
+
+.cc-card--violet {
+  border-top-color: rgba(139, 92, 246, 0.6) !important;
+}
+
+.cc-card--emerald {
+  border-top-color: rgba(16, 185, 129, 0.6) !important;
+}
+
+.cc-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: start;
+}
+
+.cc-head h3 {
+  margin: 0;
+  font-size: 16px;
+  color: var(--ds-text);
+}
+
+.cc-head p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ds-text-muted);
+}
+
+.cc-logo {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--ds-radius-md, 8px);
+  border: 1px solid var(--ds-border);
+  font-size: 18px;
+  color: var(--ds-text);
+}
+
+.cc-logo--brand {
+  background: color-mix(in srgb, var(--pv-color, #64748b) 16%, transparent);
+  color: var(--pv-color, #64748b);
+  border-color: color-mix(in srgb, var(--pv-color, #64748b) 45%, transparent);
+  font-weight: 800;
+  font-size: 13px;
+}
+
+.cc-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.cc-facts > div {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-md, 8px);
+  min-width: 0;
+}
+
+.cc-facts dt {
+  font-size: 11px;
+  color: var(--ds-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.cc-facts dd {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ds-text);
+  overflow-wrap: anywhere;
+}
+
+.cc-facts dd.is-ok {
+  color: var(--ds-emerald-text, #34d399);
+}
+
+.cc-facts dd.is-warn {
+  color: var(--ds-amber-text, #fbbf24);
+}
+
+.cc-facts dd.is-error {
+  color: var(--ds-rose-text, #fb7185);
+}
+
+.cc-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cc-list > li {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-md, 8px);
+}
+
+.cc-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cc-row strong {
+  color: var(--ds-text);
+  font-size: 13px;
+}
+
+.cc-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.cc-guide {
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-md, 8px);
+  padding: 10px 12px;
+}
+
+.cc-guide > summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ds-text);
+}
+
+.cc-guide-body {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ds-text-muted);
+}
+
+.cc-guide-body ol {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+}
+
+.cc-guide-body code {
+  font-size: 12px;
+  color: var(--ds-text);
+}
+
+/* Tarjeta "agregar" (tienda / numero): mismo tamano que las demas. */
+.cc-add {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  border-style: dashed !important;
+  min-height: 220px;
+  color: var(--ds-text-muted);
+}
+
+.cc-add-buttons {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+/* Panel lateral */
+.cc-drawer-root {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+
+.cc-drawer-backdrop {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  background: rgba(2, 6, 23, 0.6);
+  cursor: pointer;
+}
+
+.cc-drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(640px, 100vw);
+  display: flex;
+  flex-direction: column;
+  background: var(--ds-surface-1-solid, #0e1729);
+  border-left: 1px solid var(--ds-border);
+  box-shadow: -12px 0 32px rgba(0, 0, 0, 0.35);
+}
+
+.cc-drawer-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--ds-border);
+}
+
+.cc-drawer-head h3 {
+  margin: 0;
+  font-size: 16px;
+  color: var(--ds-text);
+}
+
+.cc-drawer-head p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--ds-text-muted);
+}
+
+.cc-drawer-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 18px 20px;
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+
+@media (max-width: 1023px) {
+  .cc-grid > .cc-card {
+    grid-column: span 12;
+  }
+}
+
+.cc-add h3 {
+  margin: 0 0 4px;
+  font-size: 16px;
+  color: var(--ds-text);
+}
+
+/* Dentro del panel lateral todo va en una sola columna (los campos sc-field/tc-field traen span propios). */
+.cc-drawer-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.cc-drawer-body > * {
+  grid-column: 1 / -1 !important;
+  min-width: 0;
+}

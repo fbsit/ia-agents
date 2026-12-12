@@ -1,0 +1,31 @@
+.login-remember {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 4px 0 8px;
+}
+
+.login-remember .p-checkbox {
+  flex: none;
+  margin-top: 2px;
+}
+
+.login-remember-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.login-remember-label span {
+  color: var(--ds-text, #e6edf7);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.login-remember-label small {
+  color: var(--ds-text-muted, #8a99b4);
+  font-size: 12px;
+  line-height: 1.4;
+}

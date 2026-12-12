@@ -1,0 +1,136 @@
+/* Fase 18: tarjeta de confirmacion de acciones del agente (archivo nuevo). */
+
+.pa-card {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-radius: var(--ds-radius-md);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.07);
+}
+
+.pa-card.is-resolved {
+  border-color: var(--ds-border);
+  background: var(--ds-surface-2);
+  opacity: 0.85;
+}
+
+.pa-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--ds-text);
+  font-size: 13px;
+}
+
+.pa-head i {
+  color: var(--ds-amber);
+}
+
+.pa-tool {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--ds-text-dim);
+}
+
+.pa-preview {
+  margin: 0;
+  white-space: pre-wrap;
+  font-family: var(--ds-font-body);
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ds-text-2);
+}
+
+.pa-edits {
+  display: grid;
+  gap: 8px;
+}
+
+.pa-field {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ds-text-muted);
+}
+
+.pa-field textarea {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--ds-radius);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-input);
+  color: var(--ds-text);
+  font: inherit;
+  font-size: 13px;
+  resize: vertical;
+}
+
+.pa-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pa-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pa-link {
+  border: 0;
+  background: transparent;
+  color: var(--ds-cyan);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.pa-expires {
+  margin-left: auto;
+  font-size: 11px;
+}
+
+.pa-error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ds-rose-text);
+}
+
+.pa-calls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.pa-call {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--ds-radius-full);
+  border: 1px solid var(--ds-border);
+  font-size: 11px;
+  color: var(--ds-text-muted);
+}
+
+.pa-call--ok {
+  border-color: rgba(16, 185, 129, 0.4);
+  color: var(--ds-emerald);
+}
+
+.pa-call--error,
+.pa-call--rejected,
+.pa-call--invalid_args {
+  border-color: rgba(239, 68, 68, 0.4);
+  color: var(--ds-rose-text);
+}
+
+.pa-call--pending_confirmation {
+  border-color: rgba(245, 158, 11, 0.45);
+  color: var(--ds-amber);
+}
