@@ -87,6 +87,7 @@ export function readRememberedEmail(): string {
 export function clearSession(): void {
   removeFrom(safeStorage("local"));
   removeFrom(safeStorage("session"));
+  safeStorage("session")?.removeItem("platform_admin"); // la barra lateral lo vuelve a consultar con la proxima sesion
 }
 
 /** Actualiza los tokens en el mismo almacenamiento donde vive la sesión actual. */

@@ -253,6 +253,21 @@ reenviarlo).
 `GET /index/status` agrega `latest_build` (mismo payload o `null`); en Spring es `AiAgentIndexBuildResponse`.
 Los builds se proxean con `AiEngineClient.internalExchange`, que conserva el status HTTP del motor (202/404).
 
+## Plan, cobro y panel de plataforma (Spring -> Python)
+
+| Spring | Python (`/internal/ai...`) | Rol |
+|---|---|---|
+| `GET /billing` | `GET /billing` | operator |
+| `POST /billing/checkout` `{plan_key, currency, provider?, email?, success_url, cancel_url}` | igual | admin (auditado `billing.checkout`) |
+| `POST /billing/cancel` | igual | admin (auditado `billing.cancel`) |
+| `GET /platform/me` | — (Spring responde `{platform_admin}`) | cualquiera |
+| `GET /platform/overview`, `GET /platform/tenants` | igual | `PLATFORM_ADMIN_EMAILS` |
+| `PUT /platform/tenants/{company_id}`, `POST /platform/tenants/{company_id}/payments` | igual | `PLATFORM_ADMIN_EMAILS` (auditado `platform.*`) |
+
+Las rutas `/platform/*` se firman con `X-Company-Id: __platform__` y `X-Org-Id: __platform__`; el motor las rechaza con
+cualquier otro tenant. Los webhooks de pago no pasan por Spring: `POST {motor publico}/api/public/billing/webhooks/stripe|mercadopago`.
+Propiedad nueva: `app.platform.admin-emails` (`PLATFORM_ADMIN_EMAILS`).
+
 ## Roles y miembros (solo Spring)
 
 Los roles viven en `memberships.role` de platform-api y no viajan al motor (las rutas internas

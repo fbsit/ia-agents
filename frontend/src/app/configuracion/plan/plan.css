@@ -1,0 +1,260 @@
+/* Plan y facturacion (y panel de plataforma, que reutiliza estas clases). */
+
+.pl-org,
+.pl-field {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ds-text-dim);
+}
+
+.pl-org {
+  margin-top: var(--ds-space-sm);
+  max-width: 280px;
+}
+
+.pl-org select,
+.pl-field select,
+.pl-field input {
+  padding: 6px 8px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.pl-status.is-active,
+.pl-status.is-trialing {
+  color: var(--ds-green, #16a34a);
+}
+
+.pl-status.is-past_due,
+.pl-status.is-pending {
+  color: var(--ds-amber);
+}
+
+.pl-status.is-suspended,
+.pl-status.is-canceled,
+.pl-status.is-trial_expired {
+  color: var(--ds-red, #dc2626);
+}
+
+.pl-usage {
+  display: grid;
+  gap: var(--ds-space-sm);
+}
+
+.pl-usage h3,
+.pl-plans h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.pl-meter {
+  display: grid;
+  gap: 6px;
+}
+
+.pl-meter-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.pl-meter-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--ds-surface-2, rgba(127, 127, 127, 0.15));
+  overflow: hidden;
+}
+
+.pl-meter-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--ds-accent, #0d9488);
+}
+
+.pl-meter-bar.is-warning > span {
+  background: var(--ds-amber);
+}
+
+.pl-meter-bar.is-limit > span {
+  background: var(--ds-red, #dc2626);
+}
+
+.pl-muted {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ds-text-dim);
+}
+
+.pl-plans {
+  display: grid;
+  gap: var(--ds-space-md);
+}
+
+.pl-plans-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: var(--ds-space-sm);
+}
+
+.pl-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--ds-space-sm);
+}
+
+.pl-currency {
+  display: inline-flex;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-md);
+  overflow: hidden;
+}
+
+.pl-currency button {
+  padding: 6px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--ds-text-dim);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.pl-currency button.is-active {
+  background: var(--ds-accent, #0d9488);
+  color: #fff;
+}
+
+.pl-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--ds-space-sm);
+}
+
+.pl-card {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  padding: var(--ds-space-md);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-lg, 12px);
+}
+
+.pl-card.is-current {
+  border-color: var(--ds-accent, #0d9488);
+}
+
+.pl-card header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.pl-card h4 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.pl-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: var(--ds-accent, #0d9488);
+  color: #fff;
+}
+
+.pl-badge.is-pending {
+  background: var(--ds-amber);
+}
+
+.pl-price {
+  margin: 0;
+}
+
+.pl-price strong {
+  font-size: 1.4rem;
+}
+
+.pl-price span {
+  font-size: 12px;
+  color: var(--ds-text-dim);
+}
+
+.pl-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ds-text-2);
+}
+
+.pl-card ul {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 13px;
+  display: grid;
+  gap: 2px;
+}
+
+.pl-card .ds-btn {
+  justify-self: start;
+  margin-top: 4px;
+}
+
+.pl-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.pl-table th,
+.pl-table td {
+  padding: 8px 6px;
+  text-align: left;
+  border-bottom: 1px solid var(--ds-border);
+  vertical-align: top;
+}
+
+.pl-table th {
+  font-weight: 600;
+  color: var(--ds-text-dim);
+  font-size: 12px;
+}
+
+.pl-table .is-ok {
+  color: var(--ds-green, #16a34a);
+}
+
+.pl-table .is-error {
+  color: var(--ds-red, #dc2626);
+}
+
+.pl-cancel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-sm);
+}
+
+.pl-cancel p {
+  margin: 0;
+  font-size: 13px;
+}
+
+.pl-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--ds-text-dim);
+  font: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  cursor: pointer;
+}

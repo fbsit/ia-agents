@@ -75,6 +75,9 @@ class RuntimeContainer:
     coding_service: Any = None
     # Tope de gasto mensual por agente (usage/budget.py).
     budget_service: Any = None
+    # Planes, cobro y limites por empresa (billing/).
+    billing_service: Any = None
+    tenant_guard: Any = None
     # Cola de trabajo en segundo plano (operations/background_jobs.py).
     background_jobs: Any = None
     # Reindexado asincrono (agents/index_builds.py), sobre la misma cola.
@@ -157,7 +160,9 @@ def build_runtime() -> RuntimeContainer:
         # Fase 23: libro de uso (billable_events) para medir consumo por tenant / agente / dia.
         from clasificacion_langchain.usage import UsageLedger, configure as configure_usage
 
-        configure_usage(UsageLedger(sqlite_db_path()))
+        ledger = UsageLedger(sqlite_db_path())
+        configure_usage(ledger)
+        build_billing(container, ledger)
     except Exception as exc:  # noqa: BLE001 - sin libro de uso el resto sigue igual
         import logging
 
@@ -269,6 +274,42 @@ def build_version_service(container: RuntimeContainer) -> Any:
         service.register("budget", lambda agent: asdict(budget.store.get(agent)),
                          lambda agent, data, _user: budget.save(agent, data))
     return service
+
+
+def build_billing(container: RuntimeContainer, ledger: Any) -> None:
+    """Planes, suscripciones y limites por empresa (billing/). Sin esto el chat sigue sin limites de plan."""
+    import logging
+
+    try:
+        from clasificacion_langchain.billing import BillingService, BillingStore, RateLimiter, TenantGuard, build_providers
+
+        repository = container.agent_service.repository
+        org_repository = getattr(container.tenancy_service, "organization_repository", None)
+
+        def agents_of(company_id: str) -> int:
+            return sum(1 for agent in repository.list_all_agents() if agent.company_id == company_id)
+
+        billing = BillingService(
+            BillingStore(sqlite_db_path()), build_providers(),
+            usage_counter=lambda company_id, from_day: ledger.count(company_id=company_id, event_type="chat_turn", from_day=from_day),
+            agent_counter=agents_of,
+            org_lookup=(lambda company_id: org_repository.get_organization_by_company_id(company_id)) if org_repository is not None else None,
+        )
+        redis_client = None
+        if os.getenv("REDIS_URL", "").strip():
+            try:
+                import redis
+
+                redis_client = redis.Redis.from_url(os.getenv("REDIS_URL", "").strip())
+                redis_client.ping()
+            except Exception as exc:  # noqa: BLE001 - limites por proceso
+                logging.getLogger(__name__).warning("rate_limit_redis_unavailable detail=%s", exc)
+                redis_client = None
+        container.billing_service = billing
+        container.tenant_guard = TenantGuard(billing, RateLimiter(redis_client))
+        container.agent_service.tenant_guard = container.tenant_guard
+    except Exception as exc:  # noqa: BLE001
+        logging.getLogger(__name__).warning("billing_disabled detail=%s", exc)
 
 
 def attach_background_jobs(container: RuntimeContainer) -> None:

@@ -101,6 +101,13 @@ class UsageLedger:
             )
             return cursor.rowcount > 0
 
+    def count(self, *, company_id: str, event_type: str, from_day: str) -> int:
+        """Cantidad de un tipo de evento del tenant desde un dia (todas las orgs del company_id)."""
+        with self._connect() as conn:
+            row = conn.execute("SELECT SUM(quantity) AS total FROM billable_events WHERE company_id = ? AND event_type = ? AND day >= ?",
+                               (company_id, event_type, from_day)).fetchone()
+        return int((row["total"] if row is not None else 0) or 0)
+
     def summary(self, *, company_id: str, org_id: str, from_day: str, to_day: str) -> dict[str, Any]:
         """Totales del tenant en [from_day, to_day] (inclusive): por tipo, por dia y por agente."""
         params = (company_id, org_id, from_day, to_day)

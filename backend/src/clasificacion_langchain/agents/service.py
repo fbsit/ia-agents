@@ -316,6 +316,8 @@ class AgentService:
     telemetry_service: "ChatTelemetryService | None" = None
     # Tope de gasto mensual por agente (usage/budget.py). Lo asigna el runtime; None = sin tope.
     budget_service: Any = None
+    # Limites del plan de la empresa (billing/service.py:TenantGuard). Lo asigna el runtime; None = sin limites.
+    tenant_guard: Any = None
     # Limpieza de datos propios de otros servicios al borrar un agente (versiones, tope). Los registra el runtime.
     agent_deleted_hooks: tuple[Any, ...] = ()
 
@@ -453,6 +455,13 @@ class AgentService:
         scaffold_agent_id = Path(company_id).name
         if not scaffold_agent_id:
             raise AgentValidationError("company_id invalido")
+        if self.tenant_guard is not None:
+            from clasificacion_langchain.billing import BillingError
+
+            try:
+                self.tenant_guard.check_new_agent(company_id)
+            except BillingError as exc:
+                raise AgentValidationError(str(exc)) from exc
 
         created = self.repository.create_agent(
             org_id=org_id,
@@ -1600,6 +1609,13 @@ class AgentService:
         (p. ej. "flow" para el nodo agente de los flujos).
         """
         started_at = time.perf_counter()
+        # Plan de la empresa (billing/): suscripcion vigente, cuota mensual y tasa de mensajes, antes que nada.
+        guard = self.tenant_guard.check_chat(company_id, (external_user_id or visitor_id or session_id or "").strip() or None) \
+            if self.tenant_guard is not None else None
+        if guard is not None and not guard.allowed:
+            logger.info("agent_chat_tenant_limited agent_id=%s company_id=%s reason=%s", agent.agent_id, company_id, guard.reason)
+            return RAGAnswer(answer=guard.message, company_id=company_id, sources=[], retrieved_chunks=[], intent_label="tenant_limit",
+                             route="tenant_limit", route_reason=guard.reason, response_mode="tenant_limited")
         # Tope de gasto mensual (usage/budget.py): al llegar al 100% el agente responde sin LLM o se detiene.
         budget_state, budget_settings = self.budget_service.check(agent) if self.budget_service is not None else ("ok", None)
         budget_limited = budget_state == "limit" and budget_settings is not None

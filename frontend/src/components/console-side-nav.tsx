@@ -4,6 +4,7 @@ import { Button } from "primereact/button";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { getPlatformMe } from "@/lib/billing-api";
 import { readSession } from "@/lib/session";
 import { logoutSession } from "@/components/session-keeper";
 import "./console-side-nav-sub.css";
@@ -62,7 +63,23 @@ const DEFAULT_NAV_ITEMS: NavItem[] = [
     icon: "pi-cog",
     isActive: (pathname) => pathname === "/configuracion",
   },
+  {
+    href: "/configuracion/plan",
+    label: "Plan y facturación",
+    icon: "pi-credit-card",
+    isActive: (pathname) => pathname === "/configuracion/plan",
+    sub: true,
+  },
 ];
+
+const PLATFORM_NAV_ITEM: NavItem = {
+  href: "/plataforma",
+  label: "Plataforma",
+  icon: "pi-globe",
+  isActive: (pathname) => pathname === "/plataforma",
+};
+
+const PLATFORM_ADMIN_KEY = "platform_admin";
 
 /** Preferencia visual de la barra lateral: null = automatico segun el ancho. */
 type SidebarPreference = "collapsed" | "expanded" | null;
@@ -108,6 +125,28 @@ export function ConsoleSideNav() {
   const router = useRouter();
   const [sidebarPreference, setSidebarPreference] = useState<SidebarPreference>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
+  // Admin de la plataforma (PLATFORM_ADMIN_EMAILS): ve el item "Plataforma". Se consulta una vez por sesion del navegador.
+  const [platformAdmin, setPlatformAdmin] = useState(false);
+
+  useEffect(() => {
+    const cached = window.sessionStorage.getItem(PLATFORM_ADMIN_KEY);
+    if (cached !== null) {
+      const timer = window.setTimeout(() => setPlatformAdmin(cached === "1"), 0);
+      return () => window.clearTimeout(timer);
+    }
+    const session = readSession();
+    if (!session) return;
+    let cancelled = false;
+    getPlatformMe(session.accessToken)
+      .then((me) => {
+        window.sessionStorage.setItem(PLATFORM_ADMIN_KEY, me.platform_admin ? "1" : "0");
+        if (!cancelled) setPlatformAdmin(me.platform_admin);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const email = useSyncExternalStore(
     () => () => undefined,
     () => {
@@ -230,7 +269,10 @@ export function ConsoleSideNav() {
     ];
   }, [agentId, companyId]);
 
-  const navItems = agentNavItems.length > 0 ? agentNavItems : DEFAULT_NAV_ITEMS;
+  const navItems = useMemo(
+    () => (agentNavItems.length > 0 ? agentNavItems : platformAdmin ? [...DEFAULT_NAV_ITEMS, PLATFORM_NAV_ITEM] : DEFAULT_NAV_ITEMS),
+    [agentNavItems, platformAdmin]
+  );
   const navTitle = agentNavItems.length > 0 ? "Agente" : "Consola";
   const activeItem = navItems.find((item) => item.isActive(pathname));
   const workspaceLabel = companyId ?? "Consola principal";
