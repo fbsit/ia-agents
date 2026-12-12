@@ -312,6 +312,8 @@ class AgentService:
     # Telemetria por turno (analytics/chat_telemetry.py). La asigna el runtime
     # despues de construir el servicio; None = sin telemetria.
     telemetry_service: "ChatTelemetryService | None" = None
+    # Tope de gasto mensual por agente (usage/budget.py). Lo asigna el runtime; None = sin tope.
+    budget_service: Any = None
 
     def __init__(
         self,
@@ -1588,23 +1590,42 @@ class AgentService:
         (p. ej. "flow" para el nodo agente de los flujos).
         """
         started_at = time.perf_counter()
-        memory_ctx = self._memory_prepare(agent=agent, session_id=(session_id or "").strip(), subject=subject, channel=channel, message=message)
+        # Tope de gasto mensual (usage/budget.py): al llegar al 100% el agente responde sin LLM o se detiene.
+        budget_state, budget_settings = self.budget_service.check(agent) if self.budget_service is not None else ("ok", None)
+        budget_limited = budget_state == "limit" and budget_settings is not None
+        budget_blocked = budget_limited and budget_settings.action == "block"
+        memory_ctx = None if budget_limited else self._memory_prepare(
+            agent=agent, session_id=(session_id or "").strip(), subject=subject, channel=channel, message=message)
         with turn_usage() as usage, tenant_scope(company_id):
             try:
-                answer = self._chat_inner(
-                    agent=agent,
-                    message=message,
-                    company_id=company_id,
-                    top_k=top_k,
-                    session_id=session_id,
-                    visitor_id=visitor_id,
-                    external_user_id=external_user_id,
-                    channel=channel,
-                    use_openai=use_openai,
-                    generation_provider=generation_provider,
-                    generation_model=generation_model,
-                    memory_ctx=memory_ctx,
-                )
+                if budget_blocked:
+                    logger.info("agent_chat_budget_blocked agent_id=%s company_id=%s", agent.agent_id, company_id)
+                    answer = RAGAnswer(
+                        answer=budget_settings.block_message,
+                        company_id=company_id,
+                        sources=[],
+                        retrieved_chunks=[],
+                        intent_label="budget",
+                        route="budget_limit",
+                        route_reason="monthly_budget_reached",
+                        response_mode="budget_blocked",
+                    )
+                else:
+                    answer = self._chat_inner(
+                        agent=agent,
+                        message=message,
+                        company_id=company_id,
+                        top_k=top_k,
+                        session_id=session_id,
+                        visitor_id=visitor_id,
+                        external_user_id=external_user_id,
+                        channel=channel,
+                        use_openai=use_openai,
+                        generation_provider=generation_provider,
+                        generation_model=generation_model,
+                        memory_ctx=memory_ctx,
+                        llm_disabled=budget_limited,
+                    )
             except Exception as exc:
                 self._record_turn_telemetry(
                     agent=agent, company_id=company_id, session_id=session_id, channel=channel, origin=origin,
@@ -1779,6 +1800,7 @@ class AgentService:
         generation_provider: str | None = None,
         generation_model: str | None = None,
         memory_ctx: dict | None = None,
+        llm_disabled: bool = False,
     ) -> RAGAnswer:
         sync_shared_knowledge(agent_root=Path(agent.knowledge_dir), company_id=agent.company_id)
         role_context = build_role_context(agent=agent, channel=channel)
@@ -1921,6 +1943,11 @@ class AgentService:
             openai_api_key=openai_api_key,
             anthropic_api_key=anthropic_api_key,
         )
+        if llm_disabled:
+            # Tope de gasto alcanzado (accion "degrade"): respuesta con los documentos, sin LLM ni herramientas.
+            logger.info("agent_chat_budget_degraded agent_id=%s company_id=%s", agent.agent_id, company_id)
+            remote_generator = None
+            selected_openai = False
         logger.info(
             "agent_chat_llm_generator agent_id=%s company_id=%s available=%s",
             agent.agent_id,

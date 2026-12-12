@@ -73,6 +73,8 @@ class RuntimeContainer:
     voice_service: Any = None
     # Fase 26: tareas de codigo delegadas al runner local del dueno.
     coding_service: Any = None
+    # Tope de gasto mensual por agente (usage/budget.py).
+    budget_service: Any = None
     # Cola de trabajo en segundo plano (operations/background_jobs.py).
     background_jobs: Any = None
     # Reindexado asincrono (agents/index_builds.py), sobre la misma cola.
@@ -184,6 +186,16 @@ def build_runtime() -> RuntimeContainer:
         import logging
 
         logging.getLogger(__name__).warning("voice_disabled detail=%s", exc)
+    try:
+        # Tope de gasto mensual por agente: gasto desde la telemetria de turnos, precio por modelo.
+        from clasificacion_langchain.usage.budget import BudgetService, BudgetStore
+
+        container.budget_service = BudgetService(BudgetStore(sqlite_db_path()), getattr(container.telemetry_service, "store", None))
+        container.agent_service.budget_service = container.budget_service
+    except Exception as exc:  # noqa: BLE001 - sin tope el chat sigue igual
+        import logging
+
+        logging.getLogger(__name__).warning("budget_disabled detail=%s", exc)
     try:
         from clasificacion_langchain.coding import CodingService, CodingStore
 
