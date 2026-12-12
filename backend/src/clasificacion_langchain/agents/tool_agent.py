@@ -34,6 +34,7 @@ from clasificacion_langchain.connectors.errors import ConnectorError
 from clasificacion_langchain.connectors.store import ConnectorStore
 from clasificacion_langchain.flows.tool_registry import PAGED_TYPES, READ_TYPES, TOOL_SPECS, WRITE_TYPES, ToolArgsError, json_schema, validate_args
 
+from . import injection
 from .tool_policies import (
     ToolUsageStore, cap_results, check_limits, clean_limits, clean_output, normalize_display, render_template, summary_for_llm, total_text,
 )
@@ -670,9 +671,17 @@ class ToolAgent:
     # ---------------------------------------------------------------- loop
     def run(self, *, agent: Any, client: ToolLlmClient, system: str, messages: list[dict[str, Any]], session_id: str,
             tools: list[AgentTool], start_step: int = 0, executed: list[dict[str, Any]] | None = None,
-            displays: list[dict[str, Any]] | None = None) -> ToolTurnResult:
+            displays: list[dict[str, Any]] | None = None, taint: injection.TaintTracker | None = None) -> ToolTurnResult:
         executed = executed if executed is not None else []
         displays = displays if displays is not None else []
+        if taint is None:
+            # Procedencia del turno: lo que escribio el usuario y el conocimiento recuperado (contenido externo).
+            taint = injection.TaintTracker()
+            for text in injection.user_texts(messages):
+                taint.add_user_text(text)
+            for segment in injection.extract_wrapped(system):
+                if taint.add_external("conocimiento", segment):
+                    self._report_injection(agent, session_id, "conocimiento", taint.suspicious[-1]["findings"])
         by_name = {tool.name: tool for tool in tools}
         step = start_step
         while True:
@@ -701,14 +710,30 @@ class ToolAgent:
                     if refusal:
                         messages.append({"role": "tool", "tool_call_id": call["id"], "content": self._refuse(agent, tool, session_id, refusal, executed)})
                         continue
-                    action = self._create_pending(agent, session_id, tool, args, call["id"], messages, turn.tool_calls[index + 1:], step, executed, system, displays)
+                    action = self._create_pending(agent, session_id, tool, args, call["id"], messages, turn.tool_calls[index + 1:], step, executed, system, displays,
+                                                  taint=taint)
                     lead = turn.text.strip()
                     answer = (lead + "\n\n" if lead else "") + "Antes de ejecutar necesito tu confirmacion:\n" + action["preview"]
                     return ToolTurnResult(answer=answer, tool_calls=executed, pending_action=self.public_action(action), display_blocks=displays)
-                content = self._execute(agent, tool, args, session_id, executed, displays, tools)
+                content = self._guard_output(agent, session_id, tool, self._execute(agent, tool, args, session_id, executed, displays, tools), taint)
                 messages.append({"role": "tool", "tool_call_id": call["id"], "content": content,
                                  **({"is_error": True} if executed and executed[-1].get("status") in {"error", "limited"} else {})})
             step += 1
+
+    def _guard_output(self, agent: Any, session_id: str, tool: AgentTool, content: str, taint: injection.TaintTracker) -> str:
+        """Resultado de herramienta = contenido externo: se marca, se revisa y se recuerda su procedencia."""
+        findings = taint.add_external(tool.label or tool.name, content)
+        if findings:
+            self._report_injection(agent, session_id, tool.name, findings)
+        return injection.guard_tool_output(tool.name, content, findings)
+
+    @staticmethod
+    def _report_injection(agent: Any, session_id: str, source: str, findings: list[str]) -> None:
+        logger.warning("prompt_injection_suspected agent_id=%s company_id=%s session_id=%s source=%s findings=%s",
+                       getattr(agent, "agent_id", ""), getattr(agent, "company_id", ""), session_id, source, ",".join(findings))
+        from clasificacion_langchain.operations.alerts import record_event
+
+        record_event("prompt_injection_suspected", f"{getattr(agent, 'agent_id', '')} ({getattr(agent, 'company_id', '')}) {source}: {', '.join(findings)}")
 
     def _limit_refusal(self, agent: Any, tool: AgentTool, args: dict[str, Any], session_id: str) -> str | None:
         if self.usage is None or not tool.limits:
@@ -816,7 +841,13 @@ class ToolAgent:
     # ------------------------------------------------------------- pending
     def _create_pending(self, agent: Any, session_id: str, tool: AgentTool, args: dict[str, Any], call_id: str,
                         messages: list[dict[str, Any]], remaining: list[dict[str, Any]], step: int,
-                        executed: list[dict[str, Any]], system: str = "", displays: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+                        executed: list[dict[str, Any]], system: str = "", displays: list[dict[str, Any]] | None = None,
+                        taint: injection.TaintTracker | None = None) -> dict[str, Any]:
+        risk = taint.assess(args) if taint is not None else []
+        preview = _preview(tool, args)
+        if risk:
+            preview = "⚠ Revisa antes de confirmar: " + " ".join(risk) + "\n" + preview
+            logger.warning("agent_action_risky agent_id=%s tool=%s reasons=%s", agent.agent_id, tool.name, " | ".join(risk))
         action = {
             "action_id": f"act_{uuid.uuid4().hex[:20]}",
             "session_key": self.session_key(agent.company_id, agent.agent_id, session_id),
@@ -828,7 +859,9 @@ class ToolAgent:
             "tool_label": tool.label,
             "args": args,
             "editable_fields": [name for name in tool.editable_fields() if name in args or name in {p["name"] for p in tool.params if p.get("required")}],
-            "preview": _preview(tool, args),
+            "preview": preview,
+            "risk": risk,
+            "taint": taint.to_dict() if taint is not None else None,
             "tool_call_id": call_id,
             "remaining_calls": remaining,
             "messages": messages,
@@ -854,6 +887,8 @@ class ToolAgent:
             "args": action["args"],
             "editable_fields": action.get("editable_fields") or [],
             "preview": action["preview"],
+            # Motivos de riesgo (contenido externo sospechoso): no se confirma con un "si" por chat, solo con el boton.
+            "risk": list(action.get("risk") or []),
             "expires_at": int(action["expires_at"]),
             "status": action.get("status", "pending"),
         }
@@ -912,7 +947,9 @@ class ToolAgent:
         executed: list[dict[str, Any]] = list(action.get("executed") or [])
         executed = [item for item in executed if not (item.get("name") == tool.name and item.get("status") == "pending_confirmation")]
         displays: list[dict[str, Any]] = []
-        messages.append({"role": "tool", "tool_call_id": action["tool_call_id"], "content": self._execute(agent, tool, args, session_id, executed, displays, list(tools.values()))})
+        output = self._execute(agent, tool, args, session_id, executed, displays, list(tools.values()))
+        messages.append({"role": "tool", "tool_call_id": action["tool_call_id"],
+                         "content": self._guard_output(agent, session_id, tool, output, injection.TaintTracker.from_dict(action.get("taint")))})
         for call in action.get("remaining_calls") or []:
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": "No ejecutado: se esperaba la confirmacion de otra accion. Vuelve a solicitarlo si sigue siendo necesario."})
         if client is None or action.get("deterministic"):
@@ -923,7 +960,8 @@ class ToolAgent:
         else:
             try:
                 result = self.run(agent=agent, client=client, system=system, messages=messages, session_id=session_id,
-                                  tools=list(tools.values()), start_step=int(action.get("step", 0)) + 1, executed=executed, displays=displays)
+                                  tools=list(tools.values()), start_step=int(action.get("step", 0)) + 1, executed=executed, displays=displays,
+                                  taint=injection.TaintTracker.from_dict(action.get("taint")))
             except Exception as exc:  # noqa: BLE001 - la accion ya se ejecuto: se informa igual
                 last = executed[-1]
                 result = ToolTurnResult(answer=("Listo, ejecute la accion confirmada." if last.get("status") == "ok" else f"No se pudo ejecutar: {last.get('error')}")
@@ -958,7 +996,8 @@ def build_system_prompt(*, objective: str | None, tone: str | None, system_rules
     writes = [tool.name for tool in tools if tool.side_effect == "write"]
     return (
         "Eres un asistente empresarial. Responde SIEMPRE en espanol, claro y breve.\n"
-        f"Objetivo del agente: {objective or 'Resolver consultas de negocio con precision'}.\n"
+        + injection.SYSTEM_RULE
+        + f"Objetivo del agente: {objective or 'Resolver consultas de negocio con precision'}.\n"
         f"Tono: {tone or 'profesional y cercano'}.\n"
         f"Reglas del rol: {system_rules or 'Sin reglas adicionales.'}\n"
         "Usa las herramientas solo cuando sean necesarias para cumplir la solicitud; no inventes datos que una herramienta debe obtener.\n"
@@ -969,5 +1008,6 @@ def build_system_prompt(*, objective: str | None, tone: str | None, system_rules
           "si el total no es exacto di 'aprox.' o '~'; si no hay total, di solo cuantos muestras y si hay mas.\n"
         + "Si el usuario pide ver mas o los siguientes resultados, llama la misma herramienta con pagina_siguiente=true.\n"
         + "Si la respuesta usa el conocimiento recuperado, basate solo en el.\n"
-        f"Conocimiento recuperado:\n{context_block or '(sin contexto relevante)'}"
+        + "Conocimiento recuperado:\n"
+        + (injection.wrap("conocimiento", context_block, injection.scan(context_block)) if context_block else "(sin contexto relevante)")
     )

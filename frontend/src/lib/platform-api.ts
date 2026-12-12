@@ -197,6 +197,8 @@ export type PendingActionPayload = {
   args: Record<string, unknown>;
   editable_fields: string[];
   preview: string;
+  /** Motivos de riesgo: se propuso tras leer contenido externo con instrucciones sospechosas. */
+  risk?: string[];
   expires_at: number;
   status?: string;
 };

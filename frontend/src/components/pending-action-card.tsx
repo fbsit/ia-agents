@@ -20,6 +20,9 @@ export function PendingActionCard({ action, resolved = null, onResolve }: Props)
   );
   const [error, setError] = useState("");
   const expires = new Date(action.expires_at * 1000);
+  const risk = action.risk ?? [];
+  // El motor antepone el aviso a la vista previa (para canales de texto); aqui se muestra aparte.
+  const preview = risk.length > 0 && action.preview.startsWith("⚠") ? action.preview.split("\n").slice(1).join("\n") : action.preview;
 
   const run = async (decision: "confirm" | "cancel") => {
     setBusy(decision);
@@ -41,7 +44,20 @@ export function PendingActionCard({ action, resolved = null, onResolve }: Props)
         <strong>{resolved === "confirm" ? "Acción confirmada" : resolved === "cancel" ? "Acción cancelada" : "Confirma antes de ejecutar"}</strong>
         <span className="pa-tool ds-mono">{action.tool}</span>
       </header>
-      <pre className="pa-preview">{action.preview}</pre>
+      {risk.length > 0 ? (
+        <div className="pa-risk" role="alert">
+          <i className="pi pi-exclamation-triangle" aria-hidden="true" />
+          <div>
+            <strong>Revisa antes de confirmar</strong>
+            <ul>
+              {risk.map((reason) => (
+                <li key={reason}>{reason}</li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      ) : null}
+      <pre className="pa-preview">{preview}</pre>
       {editing && !resolved ? (
         <div className="pa-edits">
           {action.editable_fields.map((name) => (

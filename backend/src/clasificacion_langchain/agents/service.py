@@ -2238,6 +2238,17 @@ class AgentService:
         action = self.tool_agent.pending_for_session(company_id, agent.agent_id, session_id)
         if action is None:
             return None
+        if confirm and action.get("risk"):
+            # Accion propuesta tras leer contenido externo sospechoso: un "si" escrito no basta (agents/injection.py).
+            logger.warning("agent_action_text_confirm_refused agent_id=%s action_id=%s", agent.agent_id, action["action_id"])
+            return RAGAnswer(
+                answer=("Por seguridad no puedo ejecutar esta accion con una confirmacion por mensaje: se propuso despues de leer "
+                        "contenido externo con instrucciones sospechosas. Revisala y confirmala con el boton de la consola, "
+                        "o escribe \"no\" para cancelarla."),
+                company_id=company_id, sources=[], retrieved_chunks=[], intent_label="tools", route="tool_agent",
+                route_reason="risky_action_needs_button", response_mode="tool_pending_confirmation",
+                pending_action=self.tool_agent.public_action(action),
+            )
         return self.resolve_action(agent=agent, action_id=action["action_id"], session_id=session_id, decision="confirm" if confirm else "cancel")
 
     def resolve_action(self, *, agent: AgentRecord, action_id: str, session_id: str, decision: str, edits: dict | None = None) -> RAGAnswer:

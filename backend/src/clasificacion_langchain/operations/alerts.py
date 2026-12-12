@@ -5,6 +5,8 @@ Eventos (`ops_events`, sobre dbapi, compartidos entre motor y worker):
 - `http_5xx`: cualquier respuesta 5xx del motor (middleware ASGI `Http5xxRecorder`).
 - `llm_fallback`: el LLM remoto fallo y se respondio en modo extractivo (`rag/pipeline.py`).
 - `index_fallback`: un reindexado dense/hybrid cayo a TF-IDF en modo `auto`.
+- `prompt_injection_suspected`: contenido externo (documento, correo, resultado de herramienta) con instrucciones
+  escondidas (`agents/injection.py`).
 - `budget_warning` / `budget_limit`: un agente llego al aviso o al tope de gasto del mes (`usage/budget.py`, una vez
   por estado y mes). Cada uno se publica una sola vez (la regla lleva el detalle, asi un agente no tapa a otro).
 
@@ -201,6 +203,8 @@ def collect_signals(db_path: str | Path, thresholds: Thresholds, now: float | No
                                (now - thresholds.queue_stuck_after_seconds,)),
         "turns": _scalar(db_path, "SELECT COUNT(*) FROM chat_turn_telemetry WHERE created_at_ms >= ?", (since_ms,)),
         "turn_errors": _scalar(db_path, "SELECT COUNT(*) FROM chat_turn_telemetry WHERE created_at_ms >= ? AND error = 1", (since_ms,)),
+        "prompt_injections": events.count_since("prompt_injection_suspected", since),
+        "prompt_injection_examples": events.last_details("prompt_injection_suspected", since),
         "budget_warnings": events.list_since("budget_warning", since),
         "budget_limits": events.list_since("budget_limit", since),
     }
@@ -225,6 +229,10 @@ def evaluate(signals: dict[str, Any], thresholds: Thresholds) -> dict[str, str]:
         error_rate = signals["turn_errors"] / turns
         if error_rate > thresholds.chat_error_rate_max:
             alerts["chat_errors"] = f"El {error_rate:.0%} de los turnos de chat termino con error en {minutes} min"
+    if signals.get("prompt_injections", 0) > 0:
+        examples = "; ".join(signals.get("prompt_injection_examples") or [])
+        alerts["prompt_injection"] = (f"{signals['prompt_injections']} contenido(s) con instrucciones escondidas leidos por agentes en {minutes} min"
+                                      + (f" (ej.: {examples})" if examples else "") + ". Las acciones que siguieron piden confirmacion con boton.")
     for detail in signals.get("budget_warnings") or []:
         alerts[f"budget_warning:{detail}"] = f"Aviso de tope de gasto: {detail}"
     for detail in signals.get("budget_limits") or []:

@@ -134,3 +134,24 @@
   border-color: rgba(245, 158, 11, 0.45);
   color: var(--ds-amber);
 }
+
+.pa-risk {
+  display: flex;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--ds-amber);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ds-text-2);
+}
+
+.pa-risk > i {
+  color: var(--ds-amber);
+  margin-top: 2px;
+}
+
+.pa-risk ul {
+  margin: 2px 0 0;
+  padding-left: 16px;
+}
