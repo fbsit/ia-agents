@@ -64,6 +64,15 @@ def _env_bool(name: str, default: bool) -> bool:
     return value in {"1", "true", "yes", "on", "si", "y"}
 
 
+GROUNDING_RULES = (
+    "Usa solo la evidencia del contexto recuperado: no completes con conocimiento propio ni agregues comportamientos, "
+    "causas, consecuencias, valores o recomendaciones que el contexto no diga textualmente. "
+    "Si el contexto habla de otro tema que el preguntado, no lo adaptes para que parezca la respuesta: di que esa "
+    "informacion no esta en el conocimiento disponible y, si sirve, menciona en una frase que tema relacionado si hay. "
+    "Si la evidencia alcanza solo en parte, responde esa parte y aclara que falta. "
+)
+
+
 def _no_context_mode() -> str:
     mode = os.getenv("RAG_NO_CONTEXT_MODE", "strict").strip().lower()
     if mode in {"strict", "balanced", "open"}:
@@ -437,8 +446,8 @@ class OpenAIAnswerGenerator:
                     (
                         "Sos un asistente empresarial experto en capacitacion interna. "
                         "Responde SIEMPRE en espanol profesional, claro y didactico. "
-                        "Usa solo la evidencia del contexto recuperado. "
-                        "Si no alcanza la evidencia, dilo explicitamente y pedi mas contexto. "
+                        + GROUNDING_RULES
+                        + "Si no alcanza la evidencia, dilo explicitamente. "
                         "Objetivo del agente: {objective}. "
                         "Tono requerido: {tone}. "
                         "Reglas del rol y conocimiento compartido: {system_rules}."
@@ -634,8 +643,8 @@ class AnthropicAnswerGenerator:
         system_prompt = (
             "Sos un asistente empresarial experto en capacitacion interna. "
             "Responde SIEMPRE en espanol profesional, claro y didactico. "
-            "Usa solo la evidencia del contexto recuperado. "
-            "Si no alcanza la evidencia, dilo explicitamente y pedi mas contexto. "
+            + GROUNDING_RULES
+            + "Si no alcanza la evidencia, dilo explicitamente. "
             f"Objetivo del agente: {objective or 'Resolver consultas de negocio con precision'}. "
             f"Tono requerido: {tone or 'profesional'}. "
             f"Reglas del rol y conocimiento compartido: {system_rules or 'Sin reglas adicionales.'}."
