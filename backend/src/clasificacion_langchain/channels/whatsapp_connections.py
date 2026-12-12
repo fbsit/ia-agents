@@ -203,6 +203,26 @@ class GraphClient:
     def phone_info(self, phone_number_id: str) -> dict[str, Any]:
         return self._request("GET", phone_number_id, params={"fields": "display_phone_number,verified_name,quality_rating"})
 
+    def download_media(self, media_id: str, max_bytes: int = 16 * 1024 * 1024) -> tuple[bytes, str]:
+        """Audio/imagen de un mensaje entrante: GET /{media_id} da una URL temporal que se baja con el mismo token."""
+        info = self._request("GET", media_id)
+        url = str(info.get("url") or "")
+        if not url.startswith("https://"):
+            raise WhatsAppConnectionError("Meta no devolvio la URL del archivo", 502)
+        client_kwargs: dict[str, Any] = {"timeout": self.timeout}
+        if self.transport is not None:
+            client_kwargs["transport"] = self.transport
+        try:
+            with httpx.Client(**client_kwargs) as client:
+                response = client.get(url, headers={"Authorization": f"Bearer {self.access_token}"})
+        except httpx.HTTPError as exc:
+            raise WhatsAppConnectionError(f"No se pudo descargar el archivo de Meta ({type(exc).__name__})", 502) from exc
+        if response.status_code >= 400:
+            raise WhatsAppConnectionError(f"Meta respondio {response.status_code} al descargar el archivo", 502)
+        if len(response.content) > max_bytes:
+            raise WhatsAppConnectionError("El archivo supera el tamano maximo", 413)
+        return response.content, str(info.get("mime_type") or response.headers.get("content-type") or "audio/ogg")
+
     def send_text(self, phone_number_id: str, to: str, text: str) -> str:
         payload = {"messaging_product": "whatsapp", "to": to, "type": "text", "text": {"preview_url": False, "body": text}}
         result = self._request("POST", f"{phone_number_id}/messages", json=payload)
@@ -281,7 +301,20 @@ class WhatsAppConnectionService:
                               "detail": row["last_test_detail"]},
             },
             "warnings": warnings,
+            "delivery": self._delivery_stats(row["connection_id"]),
         }
+
+    @staticmethod
+    def _delivery_stats(connection_id: str) -> dict[str, Any] | None:
+        from clasificacion_langchain.channels.whatsapp_delivery import get_delivery
+
+        delivery = get_delivery()
+        if delivery is None:
+            return None
+        try:
+            return delivery.stats(connection_id)
+        except Exception:  # noqa: BLE001 - la vista de la conexion no depende de la medicion
+            return None
 
     # ----------------------------------------------------------- escritura
     def require(self, connection_id: str | None, *, company_id: str, org_id: str) -> dict[str, Any]:

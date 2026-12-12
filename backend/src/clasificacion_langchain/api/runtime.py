@@ -287,6 +287,9 @@ def attach_background_jobs(container: RuntimeContainer) -> None:
         container.skill_service.use_background_jobs(jobs, loader)
     if container.trigger_runtime is not None:
         container.trigger_runtime.use_background_jobs(jobs)
+    from clasificacion_langchain.channels.whatsapp_inbound import register_inbound_job
+
+    register_inbound_job(container)  # mensajes entrantes de WhatsApp en la cola
     try:
         # Registra el handler de evaluaciones RAG tambien en el worker (en el motor el servicio se crea perezoso).
         from clasificacion_langchain.evaluation.rag_eval_service import get_rag_evaluation_service
@@ -370,6 +373,13 @@ def init_whatsapp_connections(container: RuntimeContainer) -> Any:
     configure(service)
     agent_service = container.agent_service
     service.migrate_legacy(agent_service.repository.list_all_agents(), agent_service.get_whatsapp_channel_config, dict(os.environ))
+    # Bandeja de salida con reintentos y acuses de Meta (channels/whatsapp_delivery.py).
+    from clasificacion_langchain.channels.whatsapp_delivery import WhatsAppDelivery, WhatsAppOutboxStore, configure as configure_delivery
+
+    delivery = WhatsAppDelivery(WhatsAppOutboxStore(sqlite_db_path()), service)
+    configure_delivery(delivery)
+    if container.trigger_runtime is not None:
+        container.trigger_runtime.extra_jobs.append(delivery.retry_due)
     return service
 
 

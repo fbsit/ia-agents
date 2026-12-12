@@ -35,6 +35,18 @@ export type WhatsAppConnection = {
     last_test: { at: number | null; ok: boolean | null; detail: string | null };
   };
   warnings: string[];
+  /** Entrega de los ultimos dias (bandeja de salida + acuses de Meta). */
+  delivery?: {
+    days: number;
+    total: number;
+    delivered: number;
+    read: number;
+    failed: number;
+    retrying: number;
+    unacknowledged: number;
+    in_flight: number;
+    delivery_rate: number | null;
+  } | null;
 };
 
 export type WhatsAppConnectionsPayload = {

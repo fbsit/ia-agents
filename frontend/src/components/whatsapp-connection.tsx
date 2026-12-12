@@ -260,6 +260,17 @@ export function WhatsAppConnections({ org, canManage }: { org: Tenant; canManage
               <div><dt>Verificado por Meta</dt><dd className={item.status.verified_at ? "is-ok" : "is-warn"}>{when(item.status.verified_at)}</dd></div>
               <div><dt>Último mensaje recibido</dt><dd>{when(item.status.last_inbound_at)}{signature ? <span className={signature.tone}> · {signature.label}</span> : null}</dd></div>
               <div><dt>Último envío</dt><dd className={item.status.last_send_error ? "is-error" : ""}>{item.status.last_send_error ? `Error: ${item.status.last_send_error}` : when(item.status.last_send_at)}</dd></div>
+              {item.delivery && item.delivery.total > 0 ? (
+                <div>
+                  <dt>Entrega ({item.delivery.days} días)</dt>
+                  <dd className={item.delivery.delivery_rate === null ? "" : item.delivery.delivery_rate >= 0.99 ? "is-ok" : "is-warn"}>
+                    {item.delivery.delivery_rate === null ? "sin acuses todavía" : `${(item.delivery.delivery_rate * 100).toFixed(1)}% entregados`}
+                    {` · ${item.delivery.total} enviados`}
+                    {item.delivery.failed ? ` · ${item.delivery.failed} fallidos` : ""}
+                    {item.delivery.retrying ? ` · ${item.delivery.retrying} reintentando` : ""}
+                  </dd>
+                </div>
+              ) : null}
             </dl>
             <p className="tc-note">
               Tokens: {Object.entries(item.secret_hints).map(([name, hint]) => `${name === "access_token" ? "access token" : "App Secret"} ${hint}`).join(" · ") || "sin secretos guardados"}

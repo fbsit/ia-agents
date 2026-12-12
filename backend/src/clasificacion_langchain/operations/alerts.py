@@ -7,6 +7,8 @@ Eventos (`ops_events`, sobre dbapi, compartidos entre motor y worker):
 - `index_fallback`: un reindexado dense/hybrid cayo a TF-IDF en modo `auto`.
 - `prompt_injection_suspected`: contenido externo (documento, correo, resultado de herramienta) con instrucciones
   escondidas (`agents/injection.py`).
+- `whatsapp_send_failed`: una respuesta de WhatsApp fallo definitivamente; y la tasa de entrega de la bandeja de
+  salida (`whatsapp_outbox`) en ALERT_WHATSAPP_WINDOW_SECONDS (24 h) bajo ALERT_WHATSAPP_DELIVERY_MIN (0.99).
 - `budget_warning` / `budget_limit`: un agente llego al aviso o al tope de gasto del mes (`usage/budget.py`, una vez
   por estado y mes). Cada uno se publica una sola vez (la regla lleva el detalle, asi un agente no tapa a otro).
 
@@ -203,11 +205,23 @@ def collect_signals(db_path: str | Path, thresholds: Thresholds, now: float | No
                                (now - thresholds.queue_stuck_after_seconds,)),
         "turns": _scalar(db_path, "SELECT COUNT(*) FROM chat_turn_telemetry WHERE created_at_ms >= ?", (since_ms,)),
         "turn_errors": _scalar(db_path, "SELECT COUNT(*) FROM chat_turn_telemetry WHERE created_at_ms >= ? AND error = 1", (since_ms,)),
+        "whatsapp_failed": events.count_since("whatsapp_send_failed", since),
+        "whatsapp_delivery": _whatsapp_delivery(db_path, now),
         "prompt_injections": events.count_since("prompt_injection_suspected", since),
         "prompt_injection_examples": events.last_details("prompt_injection_suspected", since),
         "budget_warnings": events.list_since("budget_warning", since),
         "budget_limits": events.list_since("budget_limit", since),
     }
+
+
+def _whatsapp_delivery(db_path: str | Path, now: float) -> dict[str, Any] | None:
+    window = _env_float("ALERT_WHATSAPP_WINDOW_SECONDS", 86400.0)
+    try:
+        from clasificacion_langchain.channels.whatsapp_delivery import WhatsAppOutboxStore, delivery_stats
+
+        return delivery_stats(WhatsAppOutboxStore(db_path, clock=lambda: now).counts(None, now - window))
+    except Exception:  # noqa: BLE001 - sin tabla todavia
+        return None
 
 
 def evaluate(signals: dict[str, Any], thresholds: Thresholds) -> dict[str, str]:
@@ -229,6 +243,14 @@ def evaluate(signals: dict[str, Any], thresholds: Thresholds) -> dict[str, str]:
         error_rate = signals["turn_errors"] / turns
         if error_rate > thresholds.chat_error_rate_max:
             alerts["chat_errors"] = f"El {error_rate:.0%} de los turnos de chat termino con error en {minutes} min"
+    if signals.get("whatsapp_failed", 0) > 0:
+        alerts["whatsapp_failed"] = f"{signals['whatsapp_failed']} respuesta(s) de WhatsApp no se pudieron entregar en {minutes} min"
+    delivery = signals.get("whatsapp_delivery") or {}
+    settled = int(delivery.get("delivered") or 0) + int(delivery.get("failed") or 0) + int(delivery.get("unacknowledged") or 0)
+    rate = delivery.get("delivery_rate")
+    if rate is not None and settled >= _env_float("ALERT_WHATSAPP_MIN_MESSAGES", 20) and rate < _env_float("ALERT_WHATSAPP_DELIVERY_MIN", 0.99):
+        alerts["whatsapp_delivery"] = (f"Entrega de WhatsApp en {rate:.1%} (objetivo 99%): {delivery.get('failed', 0)} fallidos y "
+                                       f"{delivery.get('unacknowledged', 0)} sin acuse de Meta de {settled} mensajes")
     if signals.get("prompt_injections", 0) > 0:
         examples = "; ".join(signals.get("prompt_injection_examples") or [])
         alerts["prompt_injection"] = (f"{signals['prompt_injections']} contenido(s) con instrucciones escondidas leidos por agentes en {minutes} min"

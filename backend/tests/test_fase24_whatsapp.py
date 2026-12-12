@@ -132,7 +132,7 @@ def test_webhook_verify_signature_routing_and_idempotency(env) -> None:
     assert env["client"].post(url, content=body, headers=_signed(body, "malo")).status_code == 403
     assert env["client"].post(url, content=body, headers={"Content-Type": "application/json"}).status_code == 403  # sin firma
     ok = env["client"].post(url, content=body, headers=_signed(body)).json()
-    assert ok == {"status": "ok", "processed": 1, "sent": 1}
+    assert ok == {"status": "ok", "processed": 1, "sent": 1, "queued": 0, "statuses": 0}
     reply = env["graph"].requests[-1]
     assert reply.url.path == f"/v23.0/{PHONE}/messages" and reply.headers["authorization"] == "Bearer EAAG-token-permanente-largo"
     assert "09:00" in json.loads(reply.content)["text"]["body"]
@@ -182,7 +182,7 @@ def test_auto_migration_from_legacy_file_is_idempotent_and_legacy_route_works(en
     assert env["client"].get(legacy, params={"hub.mode": "subscribe", "hub.verify_token": "verify-heredado-123", "hub.challenge": "77"}).text == "77"
     body = json.dumps(_inbound("wamid.legacy1")).encode()
     out = env["client"].post(legacy, content=body, headers={"Content-Type": "application/json"}).json()
-    assert out == {"status": "ok", "processed": 1, "sent": 1}
+    assert out == {"status": "ok", "processed": 1, "sent": 1, "queued": 0, "statuses": 0}
     assert env["graph"].requests[-1].headers["authorization"] == "Bearer EAAG-token-global-del-env"  # token migrado a la conexion
     assert env["client"].post(legacy, content=body, headers={"Content-Type": "application/json"}).json()["processed"] == 0
     # Con App Secret cargado en la conexion, la ruta antigua tambien exige la firma.
@@ -201,3 +201,39 @@ def test_setup_status_counts_the_tenant_whatsapp_connection(env) -> None:
     _create(env)
     after = env["client"].get(path, headers=env["internal"]).json()
     assert next(item for item in after["steps"] if item["id"] == "channel_whatsapp")["ready"] is True
+
+
+def test_audio_message_is_downloaded_transcribed_and_answered(env, monkeypatch) -> None:
+    created = _create(env)
+    key = get_service().store.get(created["connection_id"])["app_key"]
+    requests: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.url.host == "lookaside.fbsbx.com":
+            return httpx.Response(200, content=b"OggS-audio")
+        if request.url.path.endswith("/media-77"):
+            return httpx.Response(200, json={"url": "https://lookaside.fbsbx.com/whatsapp/media-77", "mime_type": "audio/ogg"})
+        return httpx.Response(200, json={"messaging_product": "whatsapp", "messages": [{"id": "wamid.out"}]})
+
+    get_service().transport = httpx.MockTransport(handle)
+    heard: list = []
+    from clasificacion_langchain.channels.voice import providers
+
+    monkeypatch.setattr(providers, "transcribe", lambda audio, mime, api_key=None: heard.append((audio, mime)) or ("Cual es el horario de soporte?", "fake"))
+    payload = {"object": "whatsapp_business_account", "entry": [{"id": "waba", "changes": [{"field": "messages", "value": {
+        "messaging_product": "whatsapp", "metadata": {"phone_number_id": PHONE},
+        "messages": [{"from": "56987654321", "id": "wamid.audio1", "type": "audio", "audio": {"id": "media-77", "mime_type": "audio/ogg; codecs=opus"}}]}}]}]}
+    body = json.dumps(payload).encode()
+    out = env["client"].post(f"/webhooks/whatsapp/{key}", content=body, headers=_signed(body)).json()
+    assert out["processed"] == 1 and out["sent"] == 1
+    assert heard == [(b"OggS-audio", "audio/ogg; codecs=opus")]
+    assert requests[1].headers["authorization"] == "Bearer EAAG-token-permanente-largo"  # la descarga usa el token de la conexion
+    reply = json.loads(requests[-1].content)
+    assert "09:00" in reply["text"]["body"]
+
+    monkeypatch.setattr(providers, "transcribe", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("stt caido")))
+    payload["entry"][0]["changes"][0]["value"]["messages"][0]["id"] = "wamid.audio2"
+    body = json.dumps(payload).encode()
+    env["client"].post(f"/webhooks/whatsapp/{key}", content=body, headers=_signed(body))
+    assert "audio" in json.loads(requests[-1].content)["text"]["body"]  # aviso en vez de silencio

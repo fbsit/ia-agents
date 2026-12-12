@@ -8,7 +8,8 @@ from clasificacion_langchain.channels.meta_whatsapp_api import MetaWhatsAppClien
 logger = logging.getLogger(__name__)
 
 
-def send_whatsapp_reply(*, phone_number_id: str, to_number: str, text: str) -> bool:
+def send_whatsapp_reply(*, phone_number_id: str, to_number: str, text: str, agent_id: str | None = None,
+                        session_id: str | None = None) -> bool:
     """
     Envia un mensaje de texto real a WhatsApp via la Graph API de Meta.
     Lo usan la respuesta automatica del bot y la respuesta humana (conversations/reply).
@@ -16,13 +17,21 @@ def send_whatsapp_reply(*, phone_number_id: str, to_number: str, text: str) -> b
     Fase 24: si el numero (phone_number_id) es una conexion de WhatsApp del tenant, se usa SU access token y SU
     version de Graph API (y queda registrado el ultimo envio / error en la conexion). El token global
     WHATSAPP_ACCESS_TOKEN queda solo como respaldo para configuraciones antiguas por agente.
+    Con conexion del tenant el envio pasa por la bandeja de salida (channels/whatsapp_delivery.py): queda registrado,
+    se reintenta si el error es temporal y se mide con los acuses de Meta. True = aceptado o en reintento.
     No levanta excepcion: el llamador solo necesita saber si se pudo entregar o no.
     """
+    from clasificacion_langchain.channels.whatsapp_delivery import get_delivery
+
     from clasificacion_langchain.channels.whatsapp_connections import WhatsAppConnectionError, get_service
 
     service = get_service()
     row = service.store.by_phone(phone_number_id) if service is not None and phone_number_id else None
     if row is not None and service.secrets(row).get("access_token"):
+        delivery = get_delivery()
+        if delivery is not None:
+            result = delivery.send(row, to_number, text, agent_id=agent_id, session_id=session_id)
+            return result["status"] in {"accepted", "retrying"}
         try:
             service.send(row, to_number, text)
             return True

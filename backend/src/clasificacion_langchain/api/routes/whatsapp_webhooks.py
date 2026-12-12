@@ -21,9 +21,8 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
 
 from clasificacion_langchain.channels.idempotency import InMemoryIdempotencyStore
-from clasificacion_langchain.channels.whatsapp import parse_whatsapp_messages
 from clasificacion_langchain.channels.whatsapp_connections import get_service, signature_valid
-from clasificacion_langchain.channels.whatsapp_send import send_whatsapp_reply
+from clasificacion_langchain.channels.whatsapp_inbound import handle_webhook_payload
 
 from ..dependencies import get_runtime
 
@@ -64,55 +63,8 @@ def _is_new(service, message_id: str, connection_id: str | None) -> bool:
 
 
 def _handle_messages(runtime, agent, payload: dict, expected_phone: str, service, row) -> dict[str, object]:
-    messages = parse_whatsapp_messages(payload)
-    processed = 0
-    sent = 0
-    for incoming in messages:
-        if incoming.phone_number_id and incoming.phone_number_id != expected_phone:
-            continue
-        if not _is_new(service, incoming.message_id, row["connection_id"] if row else None):
-            continue
-        processed += 1
-        if row is not None:
-            service.store.update(row["connection_id"], last_inbound_at=int(time.time()))
-        if agent is None or incoming.message_type != "text" or not incoming.text.strip():
-            continue
-
-        # Si una persona ya tomo esta conversacion (ver /conversations/{id}/takeover),
-        # el bot no responde: solo se registra el mensaje entrante para que la
-        # persona lo vea en la consola.
-        status = runtime.chat_audit_service.get_conversation_status(
-            company_id=agent.company_id,
-            agent_id=agent.agent_id,
-            session_id=incoming.session_id,
-            channel="whatsapp",
-        )
-        if status == "human_active":
-            runtime.chat_audit_service.add_customer_message(
-                company_id=agent.company_id,
-                agent_id=agent.agent_id,
-                session_id=incoming.session_id,
-                channel="whatsapp",
-                message_text=incoming.text,
-                external_user_id=incoming.from_number,
-            )
-            continue
-
-        from clasificacion_langchain.memory import MemorySubject
-
-        answer = runtime.agent_service.chat(
-            agent=agent,
-            message=incoming.text,
-            company_id=agent.company_id,
-            session_id=incoming.session_id,
-            external_user_id=incoming.from_number,
-            channel="whatsapp",
-            # Fase 21: en WhatsApp la persona es su numero (verificado por Meta).
-            subject=MemorySubject("phone", str(incoming.from_number), True),
-        )
-        if send_whatsapp_reply(phone_number_id=incoming.phone_number_id or expected_phone, to_number=incoming.from_number, text=answer.answer):
-            sent += 1
-    return {"status": "ok", "processed": processed, "sent": sent}
+    return handle_webhook_payload(runtime, agent, payload, expected_phone, service, row,
+                                  is_new=lambda message_id, connection_id: _is_new(service, message_id, connection_id))
 
 
 # ------------------------------------------------------------ ruta por conexion (fase 24)
