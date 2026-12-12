@@ -58,6 +58,9 @@ class ChatTurnTelemetry:
     error: bool
     error_type: str | None = None
     created_at_ms: int | None = None
+    # Caché de prompts (incluidos en prompt_tokens): leidos del cache y escritos en el.
+    cached_prompt_tokens: int | None = None
+    cache_write_tokens: int | None = None
 
 
 def _percentile(sorted_values: list[int], pct: float) -> int | None:
@@ -143,6 +146,10 @@ class SqliteChatTelemetryStore:
                 )
                 """
             )
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(chat_turn_telemetry)").fetchall()}
+            for column in ("cached_prompt_tokens", "cache_write_tokens"):
+                if column not in columns:
+                    conn.execute(f"ALTER TABLE chat_turn_telemetry ADD COLUMN {column} INTEGER")
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_turn_tel_company_created ON chat_turn_telemetry (company_id, created_at_ms)"
             )
@@ -159,8 +166,8 @@ class SqliteChatTelemetryStore:
                     created_at_ms, company_id, org_id, agent_id, session_id, channel, origin,
                     latency_ms, retrieval_ms, generation_ms, route, response_mode,
                     provider, model, prompt_tokens, completion_tokens, llm_calls_json,
-                    sources_count, top_k, error, error_type
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    sources_count, top_k, error, error_type, cached_prompt_tokens, cache_write_tokens
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     created,
@@ -184,6 +191,8 @@ class SqliteChatTelemetryStore:
                     row.top_k,
                     1 if row.error else 0,
                     row.error_type,
+                    row.cached_prompt_tokens,
+                    row.cache_write_tokens,
                 ),
             )
 

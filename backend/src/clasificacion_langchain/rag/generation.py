@@ -12,6 +12,7 @@ from langchain_core.messages import BaseMessage
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableLambda
 
+from clasificacion_langchain import llm_cache
 from clasificacion_langchain.analytics.llm_usage import record_llm_failure, record_llm_result
 from clasificacion_langchain.rag.schemas import RetrievedChunk
 from clasificacion_langchain.settings.llm_keys import env_key
@@ -550,7 +551,7 @@ class AnthropicAnswerGenerator:
             "model": self.model,
             "max_tokens": 700,
             "temperature": 0.15,
-            "system": system_prompt,
+            "system": llm_cache.anthropic_system(system_prompt),
             "messages": [{"role": "user", "content": user_prompt}],
         }
 

@@ -34,6 +34,8 @@ from clasificacion_langchain.connectors.errors import ConnectorError
 from clasificacion_langchain.connectors.store import ConnectorStore
 from clasificacion_langchain.flows.tool_registry import PAGED_TYPES, READ_TYPES, TOOL_SPECS, WRITE_TYPES, ToolArgsError, json_schema, validate_args
 
+from clasificacion_langchain import llm_cache
+
 from . import injection
 from .tool_policies import (
     ToolUsageStore, cap_results, check_limits, clean_limits, clean_output, normalize_display, render_template, summary_for_llm, total_text,
@@ -500,7 +502,9 @@ class AnthropicToolClient:
 
     def complete(self, system: str, messages: list[dict[str, Any]], tools: list[AgentTool] | None,
                  allow_tools: bool = True) -> LlmTurn:
-        body: dict[str, Any] = {"model": self.model, "max_tokens": self.max_tokens or 1024, "temperature": 0.1, "system": system, "messages": self._messages(messages)}
+        body: dict[str, Any] = {"model": self.model, "max_tokens": self.max_tokens or 1024, "temperature": 0.1,
+                                "system": llm_cache.anthropic_system(system),
+                                "messages": llm_cache.anthropic_mark_last_message(self._messages(messages))}
         if tools:
             body["tools"] = [{"name": t.name, "description": t.description[:1000], "input_schema": json_schema(t.params)} for t in tools]
             if not allow_tools:

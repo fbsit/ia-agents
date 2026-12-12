@@ -58,6 +58,27 @@ REFERENCE_PRICES: dict[str, tuple[float, float]] = {
 }
 _REFERENCE_BY_KEY = {_price_key(name): prices for name, prices in REFERENCE_PRICES.items()}
 
+# Caché de prompts: multiplicador del precio de entrada para tokens (leidos del cache, escritos en el).
+# Anthropic: lectura 0.1x y escritura 1.25x. OpenAI: lectura con descuento (0.5x en la familia gpt-4o), sin recargo.
+CACHE_FACTORS = {"anthropic": (0.1, 1.25), "openai": (0.5, 1.0)}
+
+
+def cache_factors(model: str | None) -> tuple[float, float]:
+    name = (model or "").lower()
+    return CACHE_FACTORS["anthropic"] if name.startswith("claude") else CACHE_FACTORS["openai"]
+
+
+def turn_cost(model: str | None, prompt: int, completion: int, cached: int = 0, written: int = 0) -> float | None:
+    """Costo USD de tokens de un modelo, con el descuento/recargo del cache de prompts. None si no hay precio."""
+    prices = price_for(model)
+    if prices is None:
+        return None
+    read_factor, write_factor = cache_factors(model)
+    cached = max(0, min(cached, prompt))
+    written = max(0, min(written, prompt - cached))
+    plain = prompt - cached - written
+    return (plain + cached * read_factor + written * write_factor) / 1_000_000 * prices[0] + completion / 1_000_000 * prices[1]
+
 
 def price_for(model: str | None) -> tuple[float, float] | None:
     if not model:
@@ -222,7 +243,8 @@ class BudgetService:
                     "prompt_tokens": 0, "completion_tokens": 0, "chat_spent_usd": 0.0, "other_spent_usd": {}}
         with self.telemetry_store._connect() as conn:
             rows = conn.execute(
-                "SELECT model, COUNT(*) AS turns, SUM(prompt_tokens) AS prompt, SUM(completion_tokens) AS completion "
+                "SELECT model, COUNT(*) AS turns, SUM(prompt_tokens) AS prompt, SUM(completion_tokens) AS completion, "
+                "SUM(cached_prompt_tokens) AS cached, SUM(cache_write_tokens) AS written "
                 "FROM chat_turn_telemetry WHERE company_id = ? AND agent_id = ? AND created_at_ms >= ? GROUP BY model",
                 (agent.company_id, agent.agent_id, since_ms),
             ).fetchall()
@@ -241,12 +263,12 @@ class BudgetService:
             completion = int(row["completion"] or 0)
             prompt_total += prompt
             completion_total += completion
-            prices = price_for(model)
-            if prices is None:
+            cost = turn_cost(model, prompt, completion, int(row["cached"] or 0), int(row["written"] or 0))
+            if cost is None:
                 unpriced += count
                 unpriced_models.append(str(model))
                 continue
-            spent += prompt / 1_000_000 * prices[0] + completion / 1_000_000 * prices[1]
+            spent += cost
         chat_spent = spent
         other_by_source: dict[str, float] = {}
         try:

@@ -1773,6 +1773,7 @@ class AgentService:
         try:
             call = usage.generation_call()
             prompt_tokens, completion_tokens = usage.tokens()
+            cached_read, cache_written = usage.cache_tokens()
             telemetry.record(
                 ChatTurnTelemetry(
                     company_id=company_id,
@@ -1795,6 +1796,8 @@ class AgentService:
                     top_k=top_k,
                     error=error is not None,
                     error_type=type(error).__name__ if error is not None else None,
+                    cached_prompt_tokens=cached_read or None,
+                    cache_write_tokens=cache_written or None,
                 )
             )
         except Exception as exc:  # noqa: BLE001 - la telemetria nunca rompe el chat

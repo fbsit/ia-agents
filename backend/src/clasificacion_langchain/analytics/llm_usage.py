@@ -31,9 +31,14 @@ class LlmCall:
     duration_ms: int | None
     ok: bool = True
     error: str | None = None
+    # Caché de prompts: tokens de entrada leidos del cache y escritos en el (incluidos en prompt_tokens).
+    cached_tokens: int | None = None
+    cache_write_tokens: int | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
+            "cached_tokens": self.cached_tokens,
+            "cache_write_tokens": self.cache_write_tokens,
             "purpose": self.purpose,
             "provider": self.provider,
             "model": self.model,
@@ -72,6 +77,12 @@ class TurnUsage:
             if call.completion_tokens is not None:
                 completion = (completion or 0) + call.completion_tokens
         return prompt, completion
+
+    def cache_tokens(self) -> tuple[int, int]:
+        """(tokens de entrada leidos del cache, escritos en el) del turno."""
+        read = sum(int(call.cached_tokens or 0) for call in self.llm_calls)
+        write = sum(int(call.cache_write_tokens or 0) for call in self.llm_calls)
+        return read, write
 
     def generation_ms(self) -> int | None:
         values = [c.duration_ms for c in self.llm_calls if c.purpose == "generation" and c.duration_ms is not None]
@@ -139,6 +150,17 @@ def anthropic_usage(result: Any) -> tuple[int | None, int | None]:
     return prompt, _as_int(usage.get("output_tokens"))
 
 
+def cache_usage(provider: str, result: Any) -> tuple[int | None, int | None]:
+    """(leidos del cache, escritos en el). OpenAI: usage.prompt_tokens_details.cached_tokens; Anthropic: cache_*_input_tokens."""
+    usage = result.get("usage") if isinstance(result, dict) else None
+    if not isinstance(usage, dict):
+        return None, None
+    if provider == "anthropic":
+        return _as_int(usage.get("cache_read_input_tokens")), _as_int(usage.get("cache_creation_input_tokens"))
+    details = usage.get("prompt_tokens_details")
+    return (_as_int(details.get("cached_tokens")) if isinstance(details, dict) else None), None
+
+
 def response_model(result: Any, requested: str | None) -> str | None:
     """Modelo reportado por el proveedor; si no viene, el solicitado."""
     if isinstance(result, dict):
@@ -164,6 +186,7 @@ def record_llm_result(
         prompt, completion = anthropic_usage(result)
     else:
         prompt, completion = openai_usage(result)
+    cached, written = cache_usage(provider, result)
     usage.llm_calls.append(
         LlmCall(
             purpose=purpose,
@@ -172,6 +195,8 @@ def record_llm_result(
             prompt_tokens=prompt,
             completion_tokens=completion,
             duration_ms=int((time.perf_counter() - started_at) * 1000),
+            cached_tokens=cached,
+            cache_write_tokens=written,
         )
     )
 
