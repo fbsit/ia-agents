@@ -116,10 +116,27 @@ def _latest_build(runtime: RuntimeContainer, agent) -> AgentIndexBuildPayload | 
     return AgentIndexBuildPayload(**build_payload(build)) if build else None
 
 
+def _whatsapp_connection_ready(agent) -> bool:
+    """Conexion de WhatsApp del tenant asignada al agente (fase 24) con numero y token."""
+    from clasificacion_langchain.channels.whatsapp_connections import get_service
+
+    service = get_service()
+    if service is None:
+        return False
+    try:
+        row = service.store.by_agent(agent.agent_id)
+        if row is None or row.get("company_id") != agent.company_id or not row.get("phone_number_id"):
+            return False
+        return bool((service.public(row).get("status") or {}).get("configured"))
+    except Exception:  # noqa: BLE001 - el estado del setup nunca rompe por el canal
+        return False
+
+
 def setup_status_payload(runtime: RuntimeContainer, agent) -> AgentSetupStatusPayload:
     documents = runtime.agent_service.list_documents(agent.agent_id)
     indexed_documents = [item for item in documents if item.status == "indexed"]
     whatsapp_config = runtime.agent_service.get_whatsapp_channel_config(agent)
+    whatsapp_ready = is_agent_whatsapp_config_ready(whatsapp_config) or _whatsapp_connection_ready(agent)
     steps = [
         AgentSetupStepPayload(
             id="agent",
@@ -145,8 +162,8 @@ def setup_status_payload(runtime: RuntimeContainer, agent) -> AgentSetupStatusPa
         AgentSetupStepPayload(
             id="channel_whatsapp",
             label="Canal WhatsApp",
-            description="Configura phone number id y verify token para publicar.",
-            ready=is_agent_whatsapp_config_ready(whatsapp_config),
+            description="Conecta un numero de WhatsApp al agente (Canales) para publicar.",
+            ready=whatsapp_ready,
             href=f"/api/agents/{agent.agent_id}/channels/whatsapp/config",
         ),
     ]

@@ -191,3 +191,13 @@ def test_auto_migration_from_legacy_file_is_idempotent_and_legacy_route_works(en
     body2 = json.dumps(_inbound("wamid.legacy2")).encode()
     assert env["client"].post(legacy, content=body2, headers={"Content-Type": "application/json"}).status_code == 403
     assert env["client"].post(legacy, content=body2, headers=_signed(body2)).json()["processed"] == 1
+
+
+def test_setup_status_counts_the_tenant_whatsapp_connection(env) -> None:
+    path = f"/internal/ai/agents/{env['agent_id']}/setup-status"
+    before = env["client"].get(path, headers=env["internal"]).json()
+    step = next(item for item in before["steps"] if item["id"] == "channel_whatsapp")
+    assert step["ready"] is False
+    _create(env)
+    after = env["client"].get(path, headers=env["internal"]).json()
+    assert next(item for item in after["steps"] if item["id"] == "channel_whatsapp")["ready"] is True
