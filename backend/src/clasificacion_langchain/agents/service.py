@@ -2170,7 +2170,7 @@ class AgentService:
         ))
         return clients
 
-    def tool_client_for(self, agent: AgentRecord, company_id: str):
+    def tool_client_for(self, agent: AgentRecord, company_id: str, *, max_tokens: int | None = None, timeout: float = 60.0):
         """Cliente LLM con herramientas segun la configuracion LLM del tenant (o None si no hay)."""
         provider = self._resolve_generation_provider(agent=agent, company_id=company_id, provider_override=None)
         return self._tool_client(
@@ -2179,6 +2179,8 @@ class AgentService:
             self._resolve_anthropic_model(company_id=company_id, provider=provider, model_override=None),
             self._tenant_openai_api_key(company_id),
             self._tenant_anthropic_api_key(company_id),
+            max_tokens=max_tokens,
+            timeout=timeout,
         )
 
     def _run_tool_turn(self, *, agent: AgentRecord, company_id: str, message: str, history: list[tuple[str, str]], session_id: str,

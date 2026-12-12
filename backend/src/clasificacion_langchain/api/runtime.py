@@ -359,10 +359,19 @@ def build_library_service(container: RuntimeContainer) -> Any:
     store = LibraryStore(sqlite_db_path())
 
     def llm_factory(agent: Any):
-        client = agent_service.tool_client_for(agent, agent.company_id)
+        # La bibliotecaria reescribe el aporte completo (hasta 30.000 caracteres): salida y espera mas largas que el chat.
+        client = agent_service.tool_client_for(agent, agent.company_id, max_tokens=int(os.getenv("LIBRARY_LLM_MAX_TOKENS", "12000")),
+                                               timeout=float(os.getenv("LIBRARY_LLM_TIMEOUT_SECONDS", "240")))
         if client is None:
             return None
-        return lambda system, user: client.complete(system, [{"role": "user", "content": user}], None).text
+
+        def complete(system: str, user: str) -> str:
+            turn = client.complete(system, [{"role": "user", "content": user}], None)
+            if turn.stop_reason == "max_tokens":
+                raise RuntimeError("La respuesta del modelo quedo cortada (max_tokens)")
+            return turn.text
+
+        return complete
 
     def reindex(agent: Any) -> Any:
         builds = container.index_build_service
