@@ -25,6 +25,7 @@ from pydantic import BaseModel
 
 from ..dependencies import get_runtime
 from .internal import _resolve_internal_agent, internal_context
+from clasificacion_langchain.api.support.versioning import tracked
 
 router = APIRouter(prefix="/internal/ai", tags=["memory"])
 
@@ -54,7 +55,9 @@ def get_config(request: Request, resolved=Depends(_agent)) -> dict[str, Any]:
 @router.put("/agents/{agent_id}/memory/config")
 def put_config(payload: dict[str, Any], request: Request, resolved=Depends(_agent)) -> dict[str, Any]:
     agent, user_id = resolved
-    return _memory(request).save_config(agent, payload.get("config") if isinstance(payload.get("config"), dict) else payload, user_id)
+    config = payload.get("config") if isinstance(payload.get("config"), dict) else payload
+    service = _memory(request)
+    return tracked(get_runtime(request), agent, "memory", user_id, lambda: service.save_config(agent, config, user_id))
 
 
 @router.post("/agents/{agent_id}/memory/identity-secret/rotate")

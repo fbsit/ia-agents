@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from ..dependencies import get_runtime
 from .internal import _resolve_internal_agent, internal_context
+from clasificacion_langchain.api.support.versioning import tracked
 
 router = APIRouter(prefix="/internal/ai", tags=["budget"])
 
@@ -45,7 +46,8 @@ def get_budget(agent_id: str, request: Request, context: tuple[str, str, str, st
 def put_budget(agent_id: str, payload: BudgetPayload, request: Request,
                context: tuple[str, str, str, str] = Depends(internal_context)) -> dict:
     service, agent = _ctx(request, context, agent_id)
+    data = payload.model_dump(exclude_none=True)
     try:
-        return service.save(agent, payload.model_dump(exclude_none=True))
+        return tracked(get_runtime(request), agent, "budget", context[2], lambda: service.save(agent, data))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

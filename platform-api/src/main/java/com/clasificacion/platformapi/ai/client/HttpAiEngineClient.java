@@ -47,7 +47,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
@@ -70,19 +70,22 @@ public class HttpAiEngineClient implements AiEngineClient {
         this.objectMapper = objectMapper;
         this.properties = properties;
 
-        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
-        requestFactory.setConnectTimeout((int) properties.connectTimeout().toMillis());
-        requestFactory.setReadTimeout((int) properties.readTimeout().toMillis());
+        // Cliente HTTP del JDK (java.net.http): a diferencia de HttpURLConnection soporta PATCH (edicion de agentes).
+        java.net.http.HttpClient httpClient = java.net.http.HttpClient.newBuilder()
+            .version(java.net.http.HttpClient.Version.HTTP_1_1)
+            .connectTimeout(properties.connectTimeout())
+            .build();
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
+        requestFactory.setReadTimeout(properties.readTimeout());
 
         this.restClient = restClientBuilder
             .baseUrl(properties.baseUrl())
             .requestFactory(requestFactory)
             .build();
 
-        SimpleClientHttpRequestFactory evaluationRequestFactory = new SimpleClientHttpRequestFactory();
-        evaluationRequestFactory.setConnectTimeout((int) properties.connectTimeout().toMillis());
+        JdkClientHttpRequestFactory evaluationRequestFactory = new JdkClientHttpRequestFactory(httpClient);
         evaluationRequestFactory.setReadTimeout(
-            (int) Math.max(properties.readTimeout().toMillis(), EVALUATION_READ_TIMEOUT_MS)
+            java.time.Duration.ofMillis(Math.max(properties.readTimeout().toMillis(), EVALUATION_READ_TIMEOUT_MS))
         );
         this.evaluationRestClient = restClientBuilder.clone()
             .baseUrl(properties.baseUrl())

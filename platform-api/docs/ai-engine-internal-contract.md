@@ -132,6 +132,22 @@ Response body:
 
 - `AiAgentResponse`
 
+Spring calls the engine through `JdkClientHttpRequestFactory` (`java.net.http`, HTTP/1.1): `HttpURLConnection` does not support `PATCH`.
+
+## Agent config versions (Spring -> Python)
+
+Every config save (agent `PATCH`, memory, tools, voice and budget `PUT`) records a version of the agent's whole editable
+config in the engine (`agents/versions.py`, table `agent_config_versions`). Documents are not versioned.
+
+- `GET /internal/ai/agents/{agent_id}/versions`: list, newest first, with changed sections
+- `GET /internal/ai/agents/{agent_id}/versions/compare?from_v=&to_v=`: field-by-field changes
+- `GET /internal/ai/agents/{agent_id}/versions/{number}`: snapshot, changes vs previous, changes a restore would apply
+- `POST /internal/ai/agents/{agent_id}/versions/{number}/restore`: applies it section by section (a failing section is
+  reported in `failed`, the rest is applied) and records a new version
+
+Spring proxies the same paths under `/agents/{agentId}/versions` (`AgentVersionController`); restore is audited as
+`agent.version.restore`.
+
 ## Agent delete payload (Spring -> Python)
 
 Internal route in Python used by Spring:

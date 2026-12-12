@@ -20,6 +20,7 @@ from clasificacion_langchain.channels.voice import VoiceConfigError, VoiceError
 
 from ..dependencies import get_runtime
 from .internal import _resolve_internal_agent, internal_context
+from clasificacion_langchain.api.support.versioning import tracked
 
 router = APIRouter(prefix="/internal/ai", tags=["voice"])
 
@@ -89,7 +90,7 @@ def save_voice_config(agent_id: str, payload: VoiceConfigPayload, request: Reque
     runtime = get_runtime(request)
     agent = _resolve_internal_agent(runtime, company_id, org_id, agent_id)
     service = _voice(runtime)
-    return _call(lambda: service.save_config(agent, payload.model_dump(), user_id))
+    return _call(lambda: tracked(runtime, agent, "voice", user_id, lambda: service.save_config(agent, payload.model_dump(), user_id)))
 
 
 @router.post("/agents/{agent_id}/voice/turn")

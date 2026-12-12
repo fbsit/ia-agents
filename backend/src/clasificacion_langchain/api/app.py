@@ -61,6 +61,7 @@ from .routes.skills import router as skills_router
 from .routes.voice import router as voice_router
 from .routes.coding import router as coding_router
 from .routes.budget import router as budget_router
+from .routes.versions import router as versions_router
 from .routes.system import router as system_router
 from .routes.tenancy import router as tenancy_router
 from .routes.whatsapp_webhooks import router as whatsapp_webhooks_router
@@ -123,6 +124,7 @@ def create_app() -> FastAPI:
     app.include_router(voice_router, prefix=api_prefix)
     app.include_router(coding_router, prefix=api_prefix)
     app.include_router(budget_router, prefix=api_prefix)
+    app.include_router(versions_router, prefix=api_prefix)
 
     # Disparadores por evento (Gmail incremental / push). Slack llega por webhook.
     async def _start_triggers() -> None:

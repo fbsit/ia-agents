@@ -27,6 +27,7 @@ from clasificacion_langchain.flows.tool_registry import SPECS, TOOL_SPECS
 
 from ..dependencies import get_runtime
 from .internal import _resolve_internal_agent, internal_context
+from clasificacion_langchain.api.support.versioning import tracked
 
 router = APIRouter(prefix="/internal/ai", tags=["agent-tools"])
 public_router = APIRouter(tags=["agent-tools-public"])
@@ -93,7 +94,8 @@ def save_agent_tools(agent_id: str, payload: AgentToolsPayload, request: Request
     runtime = get_runtime(request)
     agent = _resolve_internal_agent(runtime, company_id, org_id, agent_id)
     try:
-        _tool_agent(runtime).toolkit.save(agent, payload.model_dump(), user_id)
+        toolkit = _tool_agent(runtime).toolkit
+        tracked(runtime, agent, "tools", user_id, lambda: toolkit.save(agent, payload.model_dump(), user_id))
     except ToolConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return _tools_view(runtime, agent)

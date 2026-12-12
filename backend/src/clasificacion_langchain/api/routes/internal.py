@@ -81,6 +81,7 @@ from clasificacion_langchain.flows.runtime import (
     normalize_skills,
     parse_graph_definition,
 )
+from clasificacion_langchain.api.support.versioning import tracked
 
 from ..dependencies import get_runtime
 from ..runtime import RuntimeContainer
@@ -189,11 +190,11 @@ def internal_update_agent(
     x_platform_timestamp: str | None = Header(default=None),
 ) -> AgentPayload:
     runtime = get_runtime(request)
-    company_id, org_id, _, _ = require_internal_context(
+    company_id, org_id, user_id, _ = require_internal_context(
         x_company_id, x_org_id, x_user_id, x_request_id, x_platform_signature, x_platform_timestamp
     )
     agent = _resolve_internal_agent(runtime, company_id, org_id, agent_id)
-    updated = runtime.agent_service.update_agent(
+    updated = tracked(runtime, agent, "agent", user_id, lambda: runtime.agent_service.update_agent(
         agent,
         name=payload.name,
         objective=payload.objective,
@@ -206,7 +207,7 @@ def internal_update_agent(
         clubhx_tenant_id=payload.clubhx_tenant_id,
         clubhx_shop_domain=payload.clubhx_shop_domain,
         clubhx_storefront_url=payload.clubhx_storefront_url,
-    )
+    ))
     return to_agent_payload(updated, len(runtime.agent_service.list_documents(updated.agent_id)))
 
 

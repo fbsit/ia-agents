@@ -210,6 +210,12 @@ export function ConsoleSideNav() {
         isActive: (path) => path.includes(`/agents/${agentId}/setup`),
       },
       {
+        href: withCompanyId(`/agents/${agentId}/versiones`, companyId),
+        label: "Versiones",
+        icon: "pi-history",
+        isActive: (path) => path.includes(`/agents/${agentId}/versiones`),
+      },
+      {
         href: withCompanyId(`/agents/${agentId}/deploy`, companyId),
         label: "Deploy",
         icon: "pi-cloud-upload",

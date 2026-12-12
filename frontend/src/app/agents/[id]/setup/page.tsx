@@ -8,6 +8,7 @@ import { AgentDetailHeader } from "@/components/agent-detail-header";
 import { ConsoleSideNav } from "@/components/console-side-nav";
 import { getAgentSetupStatus, type AgentSetupStatusPayload } from "@/lib/platform-api";
 import { clearSession, isAuthSessionError, readSession } from "@/lib/session";
+import { AgentProfilePanel } from "./agent-profile-panel";
 import { BudgetPanel } from "./budget-panel";
 
 export default function AgentSetupPage() {
@@ -128,6 +129,7 @@ export default function AgentSetupPage() {
               ))}
             </section>
 
+            <AgentProfilePanel agentId={params.id} companyId={companyId} orgId={orgId} />
             <BudgetPanel agentId={params.id} companyId={companyId} orgId={orgId} />
           </section>
         </main>

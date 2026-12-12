@@ -34,6 +34,7 @@ public final class AuditActionResolver {
         rule("POST", "/agents", "agent.create", "agent", 0, "agent_id"),
         rule("PATCH", "/agents/" + ID, "agent.update", "agent", 1, null),
         rule("DELETE", "/agents/" + ID, "agent.delete", "agent", 1, null),
+        rule("POST", "/agents/" + ID + "/versions/" + ID + "/restore", "agent.version.restore", "agent", 1, null),
         rule("POST", "/agents/" + ID + "/chat", "agent.chat", "agent", 1, null),
         rule("POST", "/agents/" + ID + "/documents", "document.upload", "agent", 1, "document_id"),
         rule("DELETE", "/agents/" + ID + "/documents/" + ID, "document.delete", "document", 2, null),

@@ -568,6 +568,40 @@ export async function createAgent(
   return response.json();
 }
 
+export type AgentUpdateInput = Partial<Pick<AgentPayload,
+  "name" | "objective" | "tone" | "description" | "rag_backend" | "generation_provider" | "use_openai_generation" | "openai_model">>;
+
+/** Edita el agente (PATCH). Cada guardado deja una version en el historial del agente. */
+export async function updateAgent(
+  accessToken: string,
+  agentId: string,
+  input: AgentUpdateInput,
+  query?: { companyId?: string; orgId?: string }
+): Promise<AgentPayload> {
+  const params = new URLSearchParams();
+  if (query?.companyId) {
+    params.set("company_id", query.companyId);
+  }
+  if (query?.orgId) {
+    params.set("org_id", query.orgId);
+  }
+  const suffix = params.size > 0 ? `?${params.toString()}` : "";
+  const response = await fetch(`${PLATFORM_API_BASE_URL}/agents/${encodeURIComponent(agentId)}${suffix}`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({ ...input, company_id: query?.companyId, org_id: query?.orgId }),
+  });
+
+  if (!response.ok) {
+    throw new Error(await extractError(response));
+  }
+
+  return response.json();
+}
+
 export async function deleteAgent(
   accessToken: string,
   agentId: string,

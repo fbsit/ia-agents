@@ -27,6 +27,7 @@ from ..dependencies import (
     resolve_company_id,
 )
 from ..runtime import RuntimeContainer
+from clasificacion_langchain.api.support.versioning import tracked
 
 
 router = APIRouter(prefix="/agents", tags=["agents"])
@@ -86,7 +87,7 @@ def update_agent(
 ) -> AgentPayload:
     agent = get_accessible_agent(runtime, principal, agent_id)
     try:
-        updated = runtime.agent_service.update_agent(
+        updated = tracked(runtime, agent, "agent", getattr(principal, "user_id", None), lambda: runtime.agent_service.update_agent(
             agent,
             name=payload.name,
             objective=payload.objective,
@@ -99,7 +100,7 @@ def update_agent(
             clubhx_tenant_id=payload.clubhx_tenant_id,
             clubhx_shop_domain=payload.clubhx_shop_domain,
             clubhx_storefront_url=payload.clubhx_storefront_url,
-        )
+        ))
     except AgentValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return to_agent_payload(updated, len(runtime.agent_service.list_documents(updated.agent_id)))

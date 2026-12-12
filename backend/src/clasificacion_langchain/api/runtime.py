@@ -79,6 +79,8 @@ class RuntimeContainer:
     background_jobs: Any = None
     # Reindexado asincrono (agents/index_builds.py), sobre la misma cola.
     index_build_service: Any = None
+    # Historial de versiones de la configuracion del agente (agents/versions.py).
+    version_service: Any = None
 
 
 def build_runtime() -> RuntimeContainer:
@@ -214,8 +216,55 @@ def build_runtime() -> RuntimeContainer:
         import logging
 
         logging.getLogger(__name__).warning("skills_disabled detail=%s", exc)
+    try:
+        container.version_service = build_version_service(container)
+    except Exception as exc:  # noqa: BLE001 - sin historial los guardados siguen igual
+        import logging
+
+        logging.getLogger(__name__).warning("agent_versions_disabled detail=%s", exc)
     attach_background_jobs(container)
     return container
+
+
+AGENT_VERSION_FIELDS = (
+    "name", "objective", "tone", "description", "rag_backend", "generation_provider", "use_openai_generation",
+    "openai_model", "clubhx_tenant_id", "clubhx_shop_domain", "clubhx_storefront_url",
+)
+
+
+def build_version_service(container: RuntimeContainer) -> Any:
+    """Versiones de la configuracion: una seccion por cada parte editable que exista en este motor."""
+    from dataclasses import asdict
+
+    from clasificacion_langchain.agents.versions import AgentVersionService, AgentVersionStore
+
+    service = AgentVersionService(AgentVersionStore(sqlite_db_path()))
+    agents = container.agent_service
+
+    def apply_agent(agent: Any, data: dict[str, Any], _user: str | None) -> None:
+        values = {key: data[key] for key in AGENT_VERSION_FIELDS if key in data}
+        for key in ("clubhx_tenant_id", "clubhx_shop_domain", "clubhx_storefront_url", "description"):
+            if key in values and values[key] is None:
+                values[key] = ""  # cadena vacia = borrar en update_agent
+        agents.update_agent(agent, **values)
+
+    service.register("agent", lambda agent: {key: getattr(agent, key, None) for key in AGENT_VERSION_FIELDS}, apply_agent)
+    if container.memory_service is not None:
+        memory = container.memory_service
+        service.register("memory", lambda agent: memory.config_for(agent).public(),
+                         lambda agent, data, user: memory.save_config(agent, data, user))
+    tool_agent = getattr(agents, "tool_agent", None)
+    if tool_agent is not None:
+        toolkit = tool_agent.toolkit
+        service.register("tools", toolkit.config, lambda agent, data, user: toolkit.save(agent, data, user or ""))
+    if container.voice_service is not None:
+        voice = container.voice_service
+        service.register("voice", voice.config, lambda agent, data, user: voice.save_config(agent, data, user))
+    if container.budget_service is not None:
+        budget = container.budget_service
+        service.register("budget", lambda agent: asdict(budget.store.get(agent)),
+                         lambda agent, data, _user: budget.save(agent, data))
+    return service
 
 
 def attach_background_jobs(container: RuntimeContainer) -> None:
