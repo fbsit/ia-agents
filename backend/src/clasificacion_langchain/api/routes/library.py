@@ -8,7 +8,7 @@ Consola (gateway firmado, /api/internal/ai/...):
 - POST /agents/{id}/library/tokens/{token_id}/revoke
 - POST /agents/{id}/library/contributions                 {text, project?, author?} aporte manual desde la consola
 - GET  /agents/{id}/library/entries/{entry_id}            detalle con historial de aportes
-- POST /agents/{id}/library/entries/{entry_id}/approve    {title?, kind?, system?, tags?, summary?, body?}
+- POST /agents/{id}/library/entries/{entry_id}/approve    {title?, kind?, system?, tags?, summary?, body?, separate?}
 - POST /agents/{id}/library/entries/{entry_id}/update     edita una entrada publicada (nueva version)
 - POST /agents/{id}/library/entries/{entry_id}/discard
 
@@ -55,9 +55,10 @@ class EntryEdits(BaseModel):
     tags: list[str] | None = None
     summary: str | None = None
     body: str | None = None
+    separate: bool = False  # solo al aprobar: publicar aparte en vez de fusionar con la entrada propuesta
 
     def edits(self) -> dict[str, Any]:
-        return {key: value for key, value in self.model_dump().items() if value is not None}
+        return {key: value for key, value in self.model_dump(exclude={"separate"}).items() if value is not None}
 
 
 def _service(request: Request) -> Any:
@@ -129,7 +130,7 @@ def library_entry(agent_id: str, entry_id: str, request: Request,
 def library_approve(agent_id: str, entry_id: str, payload: EntryEdits, request: Request,
                     context: tuple[str, str, str, str] = Depends(internal_context)) -> dict:
     service, agent, user_id = _ctx(request, context, agent_id)
-    return _guard(lambda: service.approve(agent, entry_id, payload.edits(), reviewer=user_id))
+    return _guard(lambda: service.approve(agent, entry_id, payload.edits(), reviewer=user_id, separate=payload.separate))
 
 
 @router.post("/agents/{agent_id}/library/entries/{entry_id}/update")

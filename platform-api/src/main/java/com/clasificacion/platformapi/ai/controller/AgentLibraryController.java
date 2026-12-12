@@ -21,7 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 public class AgentLibraryController {
-    private static final List<String> EDIT_FIELDS = List.of("title", "kind", "system", "tags", "summary", "body");
+    private static final List<String> EDIT_FIELDS = List.of("title", "kind", "system", "tags", "summary", "body", "separate");
     private final AiGatewayService aiGatewayService;
 
     public AgentLibraryController(AiGatewayService aiGatewayService) {

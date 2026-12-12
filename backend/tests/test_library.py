@@ -160,7 +160,7 @@ def test_review_of_proposed_update_merges_on_approval() -> None:
 
     service.approve(agent, proposal_id)
     target = service.store.entry(agent.company_id, agent.agent_id, first)
-    assert target["version"] == 2 and target["body"] == "Version nueva del proceso." and "beto" in target["authors"]
+    assert target["version"] == 2 and target["body"].endswith("cambio dudoso") and "beto" in target["authors"]
     assert service.store.entry(agent.company_id, agent.agent_id, proposal_id) is None
 
 
@@ -244,3 +244,62 @@ def test_tokens_and_mcp_protocol() -> None:
     service.revoke_token(agent, created["token_id"])
     assert service.store.resolve_token(created["token"]) is None
     assert server.handle({"jsonrpc": "2.0", "id": 6, "method": "nada"}, token)["error"]["code"] == -32601
+
+
+def test_body_keeps_full_text_and_kind_label_is_understood() -> None:
+    llm = FakeLlm()
+    llm.responses.append(classification(kind="Referencia técnica", body="resumido por el modelo"))
+    service, _, _, agent = build(llm)
+    result = service.submit(agent, text=PROCESS_TEXT, author="ana", source="mcp")
+    entry = service.store.entry(agent.company_id, agent.agent_id, result["entry"]["entry_id"])
+    assert entry["kind"] == "referencia" and result["action"] == "publicada"
+    assert entry["body"] == PROCESS_TEXT  # el texto del aporte se guarda completo
+
+
+def test_complement_appends_and_pending_entry_is_updated_in_place() -> None:
+    llm = FakeLlm()
+    llm.responses.append(classification(confidence=0.5))
+    service, agents, _, agent = build(llm)
+    pending = service.submit(agent, text=PROCESS_TEXT, author="ana", source="mcp")["entry"]["entry_id"]
+    llm.responses.append(classification(decision="actualizar", target_entry_id=pending, update_mode="complementa", confidence=0.9))
+
+    extra = "Complemento del proceso de rezagos: los lotes rechazados se reintentan al dia siguiente a las 08:00 en el Imputador."
+    result = service.submit(agent, text=extra, author="beto", source="mcp")
+
+    assert result["action"] == "actualizada" and result["entry"]["entry_id"] == pending
+    entry = service.store.entry(agent.company_id, agent.agent_id, pending)
+    assert entry["status"] == "por_revisar" and entry["version"] == 2
+    assert entry["body"].startswith(PROCESS_TEXT) and "## Aporte de beto" in entry["body"] and extra in entry["body"]
+    assert agents.saved == {}
+
+
+def test_model_duplicate_with_different_text_goes_to_review_and_can_publish_apart() -> None:
+    llm = FakeLlm()
+    llm.responses.append(classification())
+    service, agents, _, agent = build(llm)
+    first = service.submit(agent, text=PROCESS_TEXT, author="ana", source="mcp")["entry"]["entry_id"]
+    variant = ("Proceso de imputacion nocional de beneficiarios: se calcula el monto nocional por fondo, se valida contra la "
+               "tabla de cuotas y se registra el movimiento en el Imputador sin afectar el saldo real.")
+    llm.responses.append(classification(decision="duplicado", target_entry_id=first))
+
+    result = service.submit(agent, text=variant, author="beto", source="mcp")
+
+    assert result["action"] == "por_revisar"
+    proposal = service.store.entry(agent.company_id, agent.agent_id, result["entry"]["entry_id"])
+    assert proposal["merge_into"] == first and any("no es igual" in reason for reason in proposal["review_reasons"])
+    assert service.overview(agent)["review"][0]["merge_into_title"] == "Imputacion de rezagos"
+
+    published = service.approve(agent, proposal["entry_id"], separate=True)
+    assert published["entry_id"] == proposal["entry_id"] and published["body"] == variant and published["authors"] == ["beto"]
+    original = service.store.entry(agent.company_id, agent.agent_id, first)
+    assert original["version"] == 1 and original["body"] == PROCESS_TEXT
+    assert len(service.store.entries(agent.company_id, agent.agent_id)) == 2
+
+
+def test_identical_text_is_still_a_duplicate() -> None:
+    llm = FakeLlm()
+    llm.responses.append(classification())
+    service, _, _, agent = build(llm)
+    first = service.submit(agent, text=PROCESS_TEXT, author="ana", source="mcp")["entry"]["entry_id"]
+    llm.responses.append(classification(decision="duplicado", target_entry_id=first))
+    assert service.submit(agent, text=PROCESS_TEXT + " ", author="carla", source="mcp")["action"] == "duplicado"

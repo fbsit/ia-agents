@@ -31,6 +31,8 @@ export type LibraryEntry = {
   review_reasons: string[];
   authors: string[];
   merge_into: string | null;
+  /** Titulo de la entrada que esta propone actualizar. */
+  merge_into_title?: string | null;
   version: number;
   updated_at: number;
 };
@@ -72,7 +74,10 @@ export type LibrarySubmitResult = {
   entry: LibraryEntryBrief;
 };
 
-export type LibraryEdits = Partial<Pick<LibraryEntry, "title" | "kind" | "system" | "tags" | "summary" | "body">>;
+export type LibraryEdits = Partial<Pick<LibraryEntry, "title" | "kind" | "system" | "tags" | "summary" | "body">> & {
+  /** Al aprobar: publicar aparte en vez de actualizar la entrada propuesta. */
+  separate?: boolean;
+};
 
 type Scope = { companyId?: string; orgId?: string };
 

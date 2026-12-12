@@ -136,9 +136,9 @@ export default function AgentLibraryPage() {
       return `“${result.entry.title}” (${result.entry.kind_label}): ${result.message}`;
     });
 
-  const act = (entryId: string, action: "approve" | "discard") =>
+  const act = (entryId: string, action: "approve" | "discard", separate = false) =>
     run(`${action}:${entryId}`, async (token) => {
-      await libraryEntryAction(token, params.id, scope, entryId, action, action === "approve" ? edits[entryId] ?? {} : {});
+      await libraryEntryAction(token, params.id, scope, entryId, action, action === "approve" ? { ...edits[entryId], ...(separate ? { separate } : {}) } : {});
       if (opened?.entry_id === entryId) setOpened(null);
       return action === "approve" ? "Entrada publicada; el agente la incorpora al reindexar." : "Entrada descartada.";
     });
@@ -391,13 +391,26 @@ export default function AgentLibraryPage() {
                           {item.review_reasons.map((reason) => (
                             <li key={reason}>{reason}</li>
                           ))}
-                          {item.merge_into ? <li>Propone actualizar una entrada publicada: al aprobar se fusiona con ella.</li> : null}
+                          {item.merge_into && !item.review_reasons.some((reason) => reason.includes(item.merge_into_title ?? "\u0000")) ? (
+                            <li>Propone actualizar «{item.merge_into_title ?? "otra entrada"}».</li>
+                          ) : null}
                         </ul>
                         <details>
-                          <summary>Ver texto ordenado · {item.authors.join(", ")} · seguridad {Math.round(item.confidence * 100)}%</summary>
+                          <summary>Ver texto completo · {item.authors.join(", ")} · seguridad {Math.round(item.confidence * 100)}%</summary>
                           <pre className="bib-body">{item.body}</pre>
                         </details>
                         <div className="bib-actions">
+                          {item.merge_into ? (
+                            <button
+                              type="button"
+                              className="ds-btn bib-btn"
+                              disabled={busy !== null}
+                              onClick={() => void act(item.entry_id, "approve", true)}
+                              title="Publicar como una entrada nueva, sin tocar la existente"
+                            >
+                              <i className="pi pi-plus" aria-hidden="true" /> Publicar aparte
+                            </button>
+                          ) : null}
                           <button
                             type="button"
                             className="ds-btn ds-btn--primary bib-btn"
@@ -405,7 +418,7 @@ export default function AgentLibraryPage() {
                             onClick={() => void act(item.entry_id, "approve")}
                             data-testid="library-approve"
                           >
-                            <i className="pi pi-check" aria-hidden="true" /> Publicar
+                            <i className="pi pi-check" aria-hidden="true" /> {item.merge_into ? "Actualizar esa entrada" : "Publicar"}
                           </button>
                           <button type="button" className="ds-btn bib-btn bib-btn--danger" disabled={busy !== null} onClick={() => void act(item.entry_id, "discard")}>
                             Descartar
