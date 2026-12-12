@@ -7,7 +7,7 @@ import urllib.request
 from typing import Any
 
 from clasificacion_langchain.analytics.llm_usage import record_llm_result
-from clasificacion_langchain.settings.llm_keys import env_key
+from clasificacion_langchain.settings.llm_keys import env_key, is_llm_paused
 
 
 def call_openai_json(
@@ -16,6 +16,8 @@ def call_openai_json(
     temperature: float,
     timeout_seconds: int,
 ) -> dict[str, Any] | None:
+    if is_llm_paused():
+        return None  # tope de gasto alcanzado: los extractores deterministas siguen solos
     api_key = env_key("openai")
     if not api_key:
         return None

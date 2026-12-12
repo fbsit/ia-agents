@@ -171,6 +171,12 @@ class SkillService:
         }}
 
     def _generate(self, agent: Any, manifest: SkillManifest, args: dict[str, Any], artifact_id: str) -> None:
+        from clasificacion_langchain.usage.budget import agent_spend
+
+        with agent_spend(agent, "skills"):  # la generacion en segundo plano cuenta en el tope del agente
+            self._generate_artifact(agent, manifest, args, artifact_id)
+
+    def _generate_artifact(self, agent: Any, manifest: SkillManifest, args: dict[str, Any], artifact_id: str) -> None:
         """Genera, verifica (output.checks) y repara hasta output.max_repairs veces; guarda el mejor intento."""
         started = time.perf_counter()
         try:

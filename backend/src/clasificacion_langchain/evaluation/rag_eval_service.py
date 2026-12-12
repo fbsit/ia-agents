@@ -19,6 +19,7 @@ from typing import Any, Callable
 
 import joblib
 
+from clasificacion_langchain.usage.budget import agent_spend
 from clasificacion_langchain.evaluation.rag_eval_store import RagEvalStore
 from clasificacion_langchain.evaluation.rag_judge import EvalConfigError, LlmJudge, build_judge_for_agent
 from clasificacion_langchain.evaluation.rag_metrics import (
@@ -181,6 +182,10 @@ class RagEvaluationService:
         existing = {_normalize(c["question"]) for c in self.list_cases(agent)}
 
         def _one(chunk: Any) -> dict[str, Any] | None:
+            with agent_spend(agent, "evaluation"):
+                return _generate_case(chunk)
+
+        def _generate_case(chunk: Any) -> dict[str, Any] | None:
             payload = judge.json(
                 "generate_case",
                 (
@@ -369,7 +374,8 @@ class RagEvaluationService:
         lock = threading.Lock()
         try:
             def _work(position: int, case: dict[str, Any]) -> None:
-                result = self._run_case(agent, case, top_k, judge)
+                with agent_spend(agent, "evaluation"):  # respuestas del agente + juez cuentan en el tope
+                    result = self._run_case(agent, case, top_k, judge)
                 self.store.add_result(run_id, position, result)
                 with lock:
                     results.append(result)

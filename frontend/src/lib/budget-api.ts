@@ -26,6 +26,10 @@ export type BudgetStatus = {
   unpriced_models: string[];
   prompt_tokens: number;
   completion_tokens: number;
+  /** Gasto de los turnos de chat. */
+  chat_spent_usd?: number;
+  /** Gasto fuera del chat por origen: reindex, evaluation, memory, skills. */
+  other_spent_usd?: Record<string, number>;
 };
 
 type Scope = { companyId?: string; orgId?: string };

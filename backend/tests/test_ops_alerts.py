@@ -103,3 +103,22 @@ def test_notifier_cooldown_and_webhook() -> None:
 def test_record_event_without_store_is_noop() -> None:
     alerts.configure(None)
     alerts.record_event("http_5xx", "nada")  # no lanza
+
+
+def test_budget_events_reach_the_webhook_once_per_agent() -> None:
+    db = _db()
+    now = time.time()
+    events = OpsEventStore(db, clock=lambda: now)
+    events.record("budget_warning", "Ventas [ag_1] (acme): 41.00 de 50.00 USD (82.0%) en 2026-12")
+    events.record("budget_limit", "Soporte [ag_2] (acme): 50.10 de 50.00 USD (100.2%) en 2026-12")
+    thresholds = Thresholds()
+    rules = evaluate(collect_signals(db, thresholds, now=now), thresholds)
+    assert len([rule for rule in rules if rule.startswith("budget_")]) == 2
+    assert any("Aviso de tope de gasto: Ventas [ag_1]" in message for message in rules.values())
+    assert any("Tope de gasto alcanzado" in message and "Soporte [ag_2]" in message for message in rules.values())
+
+    posted: list[dict] = []
+    notifier = AlertNotifier("https://hooks.example/x", cooldown_seconds=3600, post=lambda url, body: posted.append(body), clock=lambda: now)
+    notifier.notify(rules)
+    notifier.notify(evaluate(collect_signals(db, thresholds, now=now), thresholds))  # siguiente ciclo: no repite
+    assert len([body for body in posted if "tope de gasto" in body["text"].lower()]) == 2

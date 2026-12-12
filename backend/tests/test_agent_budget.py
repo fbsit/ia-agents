@@ -150,3 +150,103 @@ def test_chat_blocks_with_message_at_the_limit(monkeypatch) -> None:
     service, agent, seen = _chat_service(_tmp(), monkeypatch, "limit", "block")
     answer = service.chat(agent, "¿qué horario tienen?", company_id="acme", session_id="s1")
     assert seen == {} and answer.route == "budget_limit" and answer.answer == budget_module.DEFAULT_BLOCK_MESSAGE
+
+
+# ---------------------------------------------------------------- gasto fuera del chat, pausa del LLM, limpieza
+def _fake_call(model: str, prompt: int, completion: int, purpose: str = "generation") -> None:
+    from clasificacion_langchain.analytics.llm_usage import record_llm_result
+
+    record_llm_result(purpose=purpose, provider="openai", requested_model=model,
+                      result={"model": model, "usage": {"prompt_tokens": prompt, "completion_tokens": completion}}, started_at=time.perf_counter())
+
+
+def test_non_chat_spend_counts_in_the_budget() -> None:
+    from clasificacion_langchain.analytics.llm_usage import record_embedding_result
+
+    service, telemetry = _services(_tmp())
+    budget_module.configure(service)
+    try:
+        agent = _agent()
+        _turn(telemetry, agent, model="gpt-4o-mini", prompt=1_000_000, completion=0)  # 0.15 de chat
+        with budget_module.agent_spend(agent, "reindex"):
+            record_embedding_result(provider="openai", requested_model="text-embedding-3-small",
+                                    result={"model": "text-embedding-3-small", "usage": {"prompt_tokens": 5_000_000}},
+                                    started_at=time.perf_counter())  # 0.10
+        with budget_module.agent_spend(agent, "evaluation"):
+            _fake_call("gpt-4o", 100_000, 10_000)  # 0.25 + 0.10
+        status = service.status(agent)
+        assert status["chat_spent_usd"] == pytest.approx(0.15)
+        assert status["other_spent_usd"] == {"evaluation": pytest.approx(0.35), "reindex": pytest.approx(0.10)}
+        assert status["spent_usd"] == pytest.approx(0.60)
+    finally:
+        budget_module.configure(None)
+
+
+def test_spend_scope_inside_a_chat_turn_does_not_double_count() -> None:
+    from clasificacion_langchain.analytics.llm_usage import turn_usage
+
+    service, _ = _services(_tmp())
+    budget_module.configure(service)
+    try:
+        agent = _agent()
+        with turn_usage() as chat_turn:
+            with budget_module.agent_spend(agent, "memory"):
+                _fake_call("gpt-4o-mini", 1000, 100)
+        assert len(chat_turn.llm_calls) == 1  # lo cuenta el turno de chat
+        assert service.status(agent)["other_spent_usd"] == {}
+    finally:
+        budget_module.configure(None)
+
+
+def test_chat_inside_a_spend_scope_keeps_its_own_turn() -> None:
+    from clasificacion_langchain.analytics.llm_usage import current_turn, turn_usage
+
+    service, _ = _services(_tmp())
+    budget_module.configure(service)
+    try:
+        agent = _agent()
+        with budget_module.agent_spend(agent, "evaluation"):
+            outer = current_turn()
+            with turn_usage() as chat_turn:  # p. ej. una evaluacion que llama a chat()
+                _fake_call("gpt-4o-mini", 1000, 100)
+            assert chat_turn is not outer and outer.llm_calls == []
+        assert service.status(agent)["other_spent_usd"] == {}
+    finally:
+        budget_module.configure(None)
+
+
+def test_degraded_turn_pauses_commerce_and_intent_llm(monkeypatch) -> None:
+    from clasificacion_langchain.commerce.infrastructure.llm_json import call_openai_json
+    from clasificacion_langchain.settings.llm_keys import is_llm_paused
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    service, agent, seen = _chat_service(_tmp(), monkeypatch, "limit", "degrade")
+    original = AgentService._resolve_chat_response
+
+    def capture(self, **kwargs):
+        seen["paused"] = is_llm_paused()
+        seen["commerce_llm"] = call_openai_json(messages=[{"role": "user", "content": "x"}], temperature=0, timeout_seconds=1)
+        return original(self, **kwargs)
+
+    monkeypatch.setattr(AgentService, "_resolve_chat_response", capture)
+    service.chat(agent, "quiero 2 cafes", company_id="acme", session_id="s1")
+    assert seen["paused"] is True and seen["commerce_llm"] is None and seen["use_openai"] is False
+    assert is_llm_paused() is False
+
+
+def test_deleting_an_agent_removes_its_budget_and_spend() -> None:
+    tmp = _tmp()
+    store = BudgetStore(tmp / "db.sqlite")
+    agent = _agent()
+    store.save(agent, BudgetSettings(enabled=True))
+    store.add_spend(agent, "reindex", [("text-embedding-3-small", 1, 100, 0)])
+    service = AgentService(repository=InMemoryAgentRepository(), knowledge_root=tmp / "knowledge", index_root=tmp / "index")
+    real = service.create_agent(org_id="org-1", company_id="acme", name="Agente", objective="Responder consultas de clientes",
+                                tone="cercano", description="", rag_backend="tfidf", generation_provider="auto",
+                                use_openai_generation=False, openai_model="gpt-4o-mini")
+    store.save(real, BudgetSettings(enabled=True))
+    store.add_spend(real, "reindex", [("text-embedding-3-small", 1, 100, 0)])
+    service.agent_deleted_hooks = (store.delete_agent,)
+    service.delete_agent(real)
+    assert store.spend_rows(real, 0) == [] and store.get(real).enabled is False
+    assert len(store.spend_rows(agent, 0)) == 1  # otro agente no se toca

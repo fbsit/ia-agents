@@ -190,10 +190,13 @@ def build_runtime() -> RuntimeContainer:
         logging.getLogger(__name__).warning("voice_disabled detail=%s", exc)
     try:
         # Tope de gasto mensual por agente: gasto desde la telemetria de turnos, precio por modelo.
-        from clasificacion_langchain.usage.budget import BudgetService, BudgetStore
+        from clasificacion_langchain.usage.budget import BudgetService, BudgetStore, configure as configure_budget
 
         container.budget_service = BudgetService(BudgetStore(sqlite_db_path()), getattr(container.telemetry_service, "store", None))
         container.agent_service.budget_service = container.budget_service
+        configure_budget(container.budget_service)  # gasto fuera del chat (reindexado, evaluaciones, memoria, skills)
+        budget_store = container.budget_service.store
+        container.agent_service.agent_deleted_hooks = (*container.agent_service.agent_deleted_hooks, budget_store.delete_agent)
     except Exception as exc:  # noqa: BLE001 - sin tope el chat sigue igual
         import logging
 
@@ -240,6 +243,7 @@ def build_version_service(container: RuntimeContainer) -> Any:
 
     service = AgentVersionService(AgentVersionStore(sqlite_db_path()))
     agents = container.agent_service
+    agents.agent_deleted_hooks = (*agents.agent_deleted_hooks, lambda agent: service.store.delete_agent(agent.agent_id))
 
     def apply_agent(agent: Any, data: dict[str, Any], _user: str | None) -> None:
         values = {key: data[key] for key in AGENT_VERSION_FIELDS if key in data}
@@ -375,6 +379,7 @@ def build_memory_service(container: RuntimeContainer) -> Any:
 
     import httpx
 
+    from clasificacion_langchain.analytics.llm_usage import record_embedding_result
     from clasificacion_langchain.memory import MemoryService
     from clasificacion_langchain.memory.store import MemoryStore
 
@@ -402,11 +407,14 @@ def build_memory_service(container: RuntimeContainer) -> Any:
                 kwargs: dict[str, Any] = {"timeout": 8.0}
                 if agent_service.tool_llm_transport is not None:
                     kwargs["transport"] = agent_service.tool_llm_transport
+                started_at = _time.perf_counter()
                 with httpx.Client(**kwargs) as client:
                     response = client.post("https://api.openai.com/v1/embeddings", json={"model": model, "input": texts},
                                            headers={"Authorization": f"Bearer {key}"})
                 response.raise_for_status()
-                data = sorted(response.json().get("data") or [], key=lambda item: int(item.get("index", 0)))
+                body = response.json()
+                record_embedding_result(provider="openai", requested_model=model, result=body, started_at=started_at)
+                data = sorted(body.get("data") or [], key=lambda item: int(item.get("index", 0)))
                 vectors = [[float(value) for value in item.get("embedding") or []] for item in data]
                 if len(vectors) != len(texts) or not all(vectors):
                     raise RuntimeError("respuesta de embeddings incompleta")

@@ -5,6 +5,8 @@ Eventos (`ops_events`, sobre dbapi, compartidos entre motor y worker):
 - `http_5xx`: cualquier respuesta 5xx del motor (middleware ASGI `Http5xxRecorder`).
 - `llm_fallback`: el LLM remoto fallo y se respondio en modo extractivo (`rag/pipeline.py`).
 - `index_fallback`: un reindexado dense/hybrid cayo a TF-IDF en modo `auto`.
+- `budget_warning` / `budget_limit`: un agente llego al aviso o al tope de gasto del mes (`usage/budget.py`, una vez
+  por estado y mes). Cada uno se publica una sola vez (la regla lleva el detalle, asi un agente no tapa a otro).
 
 Ademas se leen la cola (`background_jobs`: fallidos y atascados) y la telemetria de turnos (`chat_turn_telemetry`).
 `alert_loop` (corre en el worker) evalua las reglas cada `ALERT_CHECK_SECONDS`, escribe `ops_alert ...` en el log y,
@@ -84,6 +86,13 @@ class OpsEventStore:
                 (kind, since, limit),
             ).fetchall()
         return [str(row["detail"]) for row in rows]
+
+    def list_since(self, kind: str, since: float, limit: int = 20) -> list[str]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT detail FROM ops_events WHERE kind = ? AND created_at >= ? ORDER BY created_at LIMIT ?", (kind, since, limit)
+            ).fetchall()
+        return [str(row["detail"] or "") for row in rows]
 
     def purge(self, older_than: float) -> int:
         with self._connect() as conn:
@@ -192,6 +201,8 @@ def collect_signals(db_path: str | Path, thresholds: Thresholds, now: float | No
                                (now - thresholds.queue_stuck_after_seconds,)),
         "turns": _scalar(db_path, "SELECT COUNT(*) FROM chat_turn_telemetry WHERE created_at_ms >= ?", (since_ms,)),
         "turn_errors": _scalar(db_path, "SELECT COUNT(*) FROM chat_turn_telemetry WHERE created_at_ms >= ? AND error = 1", (since_ms,)),
+        "budget_warnings": events.list_since("budget_warning", since),
+        "budget_limits": events.list_since("budget_limit", since),
     }
 
 
@@ -214,6 +225,10 @@ def evaluate(signals: dict[str, Any], thresholds: Thresholds) -> dict[str, str]:
         error_rate = signals["turn_errors"] / turns
         if error_rate > thresholds.chat_error_rate_max:
             alerts["chat_errors"] = f"El {error_rate:.0%} de los turnos de chat termino con error en {minutes} min"
+    for detail in signals.get("budget_warnings") or []:
+        alerts[f"budget_warning:{detail}"] = f"Aviso de tope de gasto: {detail}"
+    for detail in signals.get("budget_limits") or []:
+        alerts[f"budget_limit:{detail}"] = f"Tope de gasto alcanzado, el agente quedo limitado: {detail}"
     if signals["index_fallbacks"] > 0:
         alerts["index_fallback"] = f"{signals['index_fallbacks']} reindexado(s) cayeron a TF-IDF por falla de embeddings en {minutes} min"
     return alerts

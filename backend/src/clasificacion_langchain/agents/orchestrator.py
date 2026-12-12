@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from urllib import error, request
 
 from clasificacion_langchain.analytics.llm_usage import record_llm_result
+from clasificacion_langchain.settings.llm_keys import is_llm_paused
 
 
 # Respaldo cuando el clasificador LLM no responde o no esta seguro: si la consulta
@@ -42,6 +43,8 @@ class AgentIntentOrchestrator:
         openai_api_key: str | None,
         anthropic_api_key: str | None,
     ) -> str | None:
+        if is_llm_paused():
+            return None  # tope de gasto alcanzado: sin clasificador LLM
         provider = (generation_provider or "auto").strip().lower()
         openai_key = (openai_api_key or "").strip()
         anthropic_key = (anthropic_api_key or "").strip()

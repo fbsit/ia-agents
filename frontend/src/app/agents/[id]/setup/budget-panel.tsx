@@ -13,6 +13,13 @@ const usdSmall = new Intl.NumberFormat("es-CL", { style: "currency", currency: "
 const money = (value: number) => (value > 0 && value < 1 ? usdSmall : usd).format(value);
 const nf = new Intl.NumberFormat("es-CL");
 
+const SPEND_SOURCES: Record<string, string> = {
+  reindex: "Reindexado",
+  evaluation: "Evaluaciones",
+  memory: "Memoria",
+  skills: "Skills",
+};
+
 const ACTIONS: Array<{ key: BudgetSettings["action"]; title: string; hint: string; icon: string }> = [
   {
     key: "degrade",
@@ -94,6 +101,7 @@ export function BudgetPanel({ agentId, companyId, orgId }: { agentId: string; co
     );
   }
 
+  const otherSpend = Object.entries(status.other_spent_usd ?? {}).filter(([, value]) => value > 0);
   const limit = draft.monthly_limit_usd > 0 ? draft.monthly_limit_usd : status.settings.monthly_limit_usd;
   const percent = limit > 0 ? (status.spent_usd / limit) * 100 : 0;
   const state = !draft.enabled ? "off" : percent >= 100 ? "limit" : percent >= draft.warn_percent ? "warning" : "ok";
@@ -134,6 +142,14 @@ export function BudgetPanel({ agentId, companyId, orgId }: { agentId: string; co
             <span className="bg-meter-fill" style={{ width: `${Math.min(100, percent)}%` }} />
             <span className="bg-meter-mark" style={{ left: `${draft.warn_percent}%` }} title={`Aviso al ${draft.warn_percent}%`} />
           </div>
+        ) : null}
+        {otherSpend.length > 0 ? (
+          <p className="bg-muted">
+            Chat {money(status.chat_spent_usd ?? 0)}
+            {otherSpend.map(([source, value]) => (
+              <span key={source}> · {SPEND_SOURCES[source] ?? source} {money(value)}</span>
+            ))}
+          </p>
         ) : null}
         {status.unpriced_turns > 0 ? (
           <p className="bg-warn-text">

@@ -7,7 +7,9 @@ que devolvio el proveedor: modelo efectivamente usado (campo `model` de la
 respuesta cuando existe) y tokens del campo `usage`. Si el proveedor no
 devuelve usage, los tokens quedan en None: nunca se estiman.
 
-Fuera de un turno (p. ej. evaluaciones o scripts) las llamadas se ignoran.
+Fuera de un turno (p. ej. scripts) las llamadas se ignoran. El trabajo de un agente fuera del chat
+(reindexado, evaluaciones, memoria, artefactos de skills) abre un turno de tipo "spend"
+(`usage/budget.py:agent_spend`) para que su gasto cuente en el tope mensual del agente.
 """
 
 from __future__ import annotations
@@ -47,6 +49,8 @@ class LlmCall:
 class TurnUsage:
     llm_calls: list[LlmCall] = field(default_factory=list)
     retrieval_ms: list[int] = field(default_factory=list)
+    # "chat" = turno de chat (telemetria del turno); "spend" = trabajo del agente fuera del chat (tope de gasto).
+    kind: str = "chat"
 
     # ---- agregados que se persisten en la telemetria ----
     def generation_call(self) -> LlmCall | None:
@@ -81,13 +85,17 @@ _CURRENT: ContextVar[TurnUsage | None] = ContextVar("chat_turn_usage", default=N
 
 
 @contextmanager
-def turn_usage() -> Iterator[TurnUsage]:
-    """Abre un turno. Si ya hay uno abierto (chat anidado), se reutiliza."""
+def turn_usage(kind: str = "chat") -> Iterator[TurnUsage]:
+    """Abre un turno. Si ya hay uno abierto del mismo tipo (chat anidado), se reutiliza.
+
+    Un chat dentro de un turno "spend" (p. ej. una evaluacion que hace preguntas al agente) abre su propio turno:
+    su gasto queda en la telemetria del chat y no se cuenta dos veces.
+    """
     current = _CURRENT.get()
-    if current is not None:
+    if current is not None and current.kind == kind:
         yield current
         return
-    usage = TurnUsage()
+    usage = TurnUsage(kind=kind)
     token = _CURRENT.set(usage)
     try:
         yield usage
@@ -165,6 +173,18 @@ def record_llm_result(
             completion_tokens=completion,
             duration_ms=int((time.perf_counter() - started_at) * 1000),
         )
+    )
+
+
+def record_embedding_result(*, provider: str, requested_model: str | None, result: Any, started_at: float) -> None:
+    """Embeddings: solo se cuentan dentro de un turno "spend" (en el chat no cambian la telemetria del turno)."""
+    usage = _CURRENT.get()
+    if usage is None or usage.kind != "spend":
+        return
+    prompt, _ = openai_usage(result)
+    usage.llm_calls.append(
+        LlmCall(purpose="embedding", provider=provider, model=response_model(result, requested_model), prompt_tokens=prompt,
+                completion_tokens=0, duration_ms=int((time.perf_counter() - started_at) * 1000))
     )
 
 

@@ -26,6 +26,8 @@ _FALSE = {"", "0", "false", "no", "off", "none"}
 
 # None = fuera de un turno de tenant. Un str = company_id del turno en curso.
 _tenant_company: ContextVar[str | None] = ContextVar("llm_tenant_company", default=None)
+# True = el turno en curso no puede usar LLM generativo (tope de gasto alcanzado con accion "degrade").
+_llm_paused: ContextVar[bool] = ContextVar("llm_paused", default=False)
 
 
 def platform_key_allowed(company_id: str | None) -> bool:
@@ -77,3 +79,17 @@ def tenant_scope(company_id: str | None) -> Iterator[None]:
         yield
     finally:
         _tenant_company.reset(token)
+
+
+@contextmanager
+def llm_paused(paused: bool = True) -> Iterator[None]:
+    """Turno sin LLM generativo: las capas que lo respetan (commerce, clasificador de intencion) siguen sin el."""
+    token = _llm_paused.set(bool(paused))
+    try:
+        yield
+    finally:
+        _llm_paused.reset(token)
+
+
+def is_llm_paused() -> bool:
+    return _llm_paused.get()

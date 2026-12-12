@@ -22,6 +22,8 @@ from clasificacion_langchain.agents.repository import (
 from clasificacion_langchain.analytics.chat_audit import ChatAuditRecord, ChatAuditService
 from clasificacion_langchain.analytics.chat_telemetry import ChatTelemetryService, ChatTurnTelemetry
 from clasificacion_langchain.analytics.llm_usage import TurnUsage, retrieval_timer, turn_usage
+from clasificacion_langchain.settings.llm_keys import llm_paused
+from clasificacion_langchain.usage.budget import agent_spend
 from clasificacion_langchain.operations.alerts import record_event
 from clasificacion_langchain.settings.llm_keys import resolve_api_key, tenant_scope
 from clasificacion_langchain.agents.document_storage import (
@@ -314,6 +316,8 @@ class AgentService:
     telemetry_service: "ChatTelemetryService | None" = None
     # Tope de gasto mensual por agente (usage/budget.py). Lo asigna el runtime; None = sin tope.
     budget_service: Any = None
+    # Limpieza de datos propios de otros servicios al borrar un agente (versiones, tope). Los registra el runtime.
+    agent_deleted_hooks: tuple[Any, ...] = ()
 
     def __init__(
         self,
@@ -1237,6 +1241,11 @@ class AgentService:
                     target_path,
                 )
 
+        for hook in self.agent_deleted_hooks:
+            try:
+                hook(agent)
+            except Exception as exc:  # noqa: BLE001 - el agente ya esta borrado; la limpieza extra no lo revierte
+                logger.warning("agent_delete_hook_failed agent_id=%s detail=%s", agent.agent_id, exc)
         return removed
 
     def update_agent(
@@ -1454,7 +1463,8 @@ class AgentService:
 
     def rebuild_index(self, agent: AgentRecord) -> IndexBuildResult:
         # Embeddings del indice dentro del scope del tenant: sin clave propia (ni permiso de plataforma) no usa la del entorno.
-        with tenant_scope(agent.company_id):
+        # Sus tokens cuentan en el tope de gasto del agente.
+        with tenant_scope(agent.company_id), agent_spend(agent, "reindex"):
             return self._rebuild_index(agent)
 
     def _rebuild_index(self, agent: AgentRecord) -> IndexBuildResult:
@@ -1594,9 +1604,13 @@ class AgentService:
         budget_state, budget_settings = self.budget_service.check(agent) if self.budget_service is not None else ("ok", None)
         budget_limited = budget_state == "limit" and budget_settings is not None
         budget_blocked = budget_limited and budget_settings.action == "block"
-        memory_ctx = None if budget_limited else self._memory_prepare(
-            agent=agent, session_id=(session_id or "").strip(), subject=subject, channel=channel, message=message)
-        with turn_usage() as usage, tenant_scope(company_id):
+        memory_ctx = None
+        if not budget_limited:
+            # Compactacion y embeddings de memoria corren antes del turno: su gasto va al tope como "memory".
+            with agent_spend(agent, "memory"):
+                memory_ctx = self._memory_prepare(
+                    agent=agent, session_id=(session_id or "").strip(), subject=subject, channel=channel, message=message)
+        with turn_usage() as usage, tenant_scope(company_id), llm_paused(budget_limited):
             try:
                 if budget_blocked:
                     logger.info("agent_chat_budget_blocked agent_id=%s company_id=%s", agent.agent_id, company_id)

@@ -11,10 +11,12 @@ import json
 import os
 import re
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any
 from urllib import error, request
 
+from clasificacion_langchain.analytics.llm_usage import record_llm_result
 from clasificacion_langchain.evaluation.rag_metrics import lexical_vectors
 from clasificacion_langchain.rag.embeddings import OpenAIEmbeddingClient
 
@@ -78,6 +80,7 @@ class LlmJudge:
             raise RuntimeError(f"No se pudo conectar con el proveedor LLM: {exc.reason}") from exc
 
     def json(self, task: str, system: str, user: str) -> dict[str, Any]:
+        started_at = time.perf_counter()
         if self.provider == "anthropic":
             result = self._post(
                 "https://api.anthropic.com/v1/messages",
@@ -92,6 +95,7 @@ class LlmJudge:
             )
             usage = result.get("usage") or {}
             self._add_usage(usage.get("input_tokens", 0), usage.get("output_tokens", 0))
+            record_llm_result(purpose="evaluation", provider="anthropic", requested_model=self.model, result=result, started_at=started_at)
             text = "".join(
                 str(block.get("text", ""))
                 for block in result.get("content", [])
@@ -114,6 +118,7 @@ class LlmJudge:
         )
         usage = result.get("usage") or {}
         self._add_usage(usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0))
+        record_llm_result(purpose="evaluation", provider="openai", requested_model=self.model, result=result, started_at=started_at)
         choices = result.get("choices") or []
         if not choices:
             raise RuntimeError("El proveedor LLM no devolvio respuestas")

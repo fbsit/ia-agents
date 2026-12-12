@@ -479,8 +479,11 @@ class MemoryService:
             self._pool.submit(self._extract_job, *job)
 
     def _extract_job(self, agent: Any, config: MemoryConfig, subject: MemorySubject, session_id: str, mode: str, message: str, answer: str) -> None:
+        from clasificacion_langchain.usage.budget import agent_spend
+
         try:
-            results = self.extract_and_reconcile(agent, config, subject, session_id, mode, message, answer)
+            with agent_spend(agent, "memory"):  # cuenta en el tope del agente (si corre dentro del chat, ya lo cuenta el turno)
+                results = self.extract_and_reconcile(agent, config, subject, session_id, mode, message, answer)
         except Exception as exc:  # noqa: BLE001 - la extraccion nunca rompe el chat
             logger.warning("memory_extraction_failed agent_id=%s detail=%s", agent.agent_id, exc)
             results = {"results": [], "omitted": [], "error": str(exc)[:200]}

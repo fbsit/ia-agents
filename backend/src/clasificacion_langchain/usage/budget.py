@@ -1,18 +1,23 @@
 """
 Tope de gasto mensual por agente.
 
-Gasto del mes = tokens de los turnos de chat del agente (chat_turn_telemetry, mes calendario UTC) por el precio
-de cada modelo. Precio: LLM_PRICE_<MODELO>_IN / _OUT del entorno si esta (analytics/chat_telemetry.py) y si no
+Gasto del mes (mes calendario UTC) = tokens de los turnos de chat del agente (chat_turn_telemetry) + tokens del
+trabajo del agente fuera del chat (agent_llm_spend: reindexado con embeddings, evaluaciones, memoria, artefactos de
+skills), cada uno por el precio de su modelo. Precio: LLM_PRICE_<MODELO>_IN / _OUT del entorno si esta (analytics/chat_telemetry.py) y si no
 la tabla de referencia de abajo (USD por 1M tokens). Los turnos de un modelo sin precio no suman al gasto y se
 informan aparte (`unpriced_turns`).
 
 Estados: ok -> warning (gasto >= warn_percent del tope) -> limit (gasto >= tope). Al llegar al tope:
-  - "degrade": el agente sigue respondiendo con los documentos, sin LLM (respuesta extractiva, sin herramientas
-    ni extraccion de memoria).
+  - "degrade": el agente sigue respondiendo con los documentos, sin LLM (respuesta extractiva, sin herramientas,
+    sin clasificador de intencion ni extraccion de memoria; el flujo de compra sigue con sus extractores sin LLM).
   - "block":   el agente responde un mensaje fijo y no hace nada mas.
-Cada cambio de estado en el mes queda en el log (`budget_warning` / `budget_limit`) y en ops_events.
+Cada cambio de estado en el mes queda en el log (`budget_warning` / `budget_limit`) y en ops_events; el ciclo de
+alertas del worker lo publica en `ALERT_WEBHOOK_URL` (operations/alerts.py).
 
-No cubre lo que no pasa por un turno de chat (reindexado con embeddings, evaluaciones, flujos sin agente).
+El trabajo fuera del chat se mide con `agent_spend(agent, source)`: abre un turno "spend" y al cerrar guarda los
+tokens por modelo. No bloquea ese trabajo al llegar al tope (lo pide una persona desde la consola); solo lo cuenta.
+No cubre los nodos LLM de flujos que no pertenecen a un agente (el nodo agente si cuenta: es un turno de chat) ni
+la voz (STT/TTS se cobran por audio, no por tokens).
 """
 
 from __future__ import annotations
@@ -22,12 +27,15 @@ import logging
 import sqlite3
 import threading
 import time
+import uuid
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from clasificacion_langchain.analytics.chat_telemetry import _price_key, model_prices
+from clasificacion_langchain.analytics.llm_usage import TurnUsage, current_turn, turn_usage
 from clasificacion_langchain.persistence import dbapi
 
 logger = logging.getLogger(__name__)
@@ -45,6 +53,8 @@ REFERENCE_PRICES: dict[str, tuple[float, float]] = {
     "claude-haiku-5-5": (0.10, 0.50),
     "claude-sonnet-5-5": (2.00, 10.00),
     "claude-opus-5-5": (4.00, 20.00),
+    "text-embedding-3-small": (0.02, 0.0),
+    "text-embedding-3-large": (0.13, 0.0),
 }
 _REFERENCE_BY_KEY = {_price_key(name): prices for name, prices in REFERENCE_PRICES.items()}
 
@@ -118,6 +128,18 @@ class BudgetStore:
                     notified_state TEXT,
                     updated_at REAL NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS agent_llm_spend (
+                    id TEXT PRIMARY KEY,
+                    agent_id TEXT NOT NULL,
+                    company_id TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    calls INTEGER NOT NULL DEFAULT 0,
+                    prompt_tokens INTEGER NOT NULL DEFAULT 0,
+                    completion_tokens INTEGER NOT NULL DEFAULT 0,
+                    created_at_ms INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_agent_llm_spend_agent ON agent_llm_spend (company_id, agent_id, created_at_ms);
                 """
             )
 
@@ -153,6 +175,30 @@ class BudgetStore:
         row = self._row(agent)
         return (row["notified_month"], row["notified_state"]) if row is not None else (None, None)
 
+    def add_spend(self, agent: Any, source: str, rows: list[tuple[str, int, int, int]]) -> None:
+        """rows = (modelo, llamadas, tokens de entrada, tokens de salida)."""
+        now_ms = int(time.time() * 1000)
+        with self._lock, self._connect() as conn:
+            for model, calls, prompt, completion in rows:
+                conn.execute(
+                    "INSERT INTO agent_llm_spend (id, agent_id, company_id, source, model, calls, prompt_tokens, completion_tokens, created_at_ms) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (f"sp_{uuid.uuid4().hex[:20]}", agent.agent_id, agent.company_id, source[:40], model[:120], calls, prompt, completion, now_ms),
+                )
+
+    def spend_rows(self, agent: Any, since_ms: int) -> list[sqlite3.Row]:
+        with self._connect() as conn:
+            return conn.execute(
+                "SELECT source, model, SUM(calls) AS calls, SUM(prompt_tokens) AS prompt, SUM(completion_tokens) AS completion "
+                "FROM agent_llm_spend WHERE company_id = ? AND agent_id = ? AND created_at_ms >= ? GROUP BY source, model",
+                (agent.company_id, agent.agent_id, since_ms),
+            ).fetchall()
+
+    def delete_agent(self, agent: Any) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute("DELETE FROM agent_llm_spend WHERE agent_id = ? AND company_id = ?", (agent.agent_id, agent.company_id))
+            conn.execute("DELETE FROM agent_budget_settings WHERE agent_id = ? AND company_id = ?", (agent.agent_id, agent.company_id))
+
     def mark_notified(self, agent: Any, month: str, state: str) -> None:
         with self._lock, self._connect() as conn:
             conn.execute("UPDATE agent_budget_settings SET notified_month = ?, notified_state = ? WHERE agent_id = ?",
@@ -173,7 +219,7 @@ class BudgetService:
     def _spend(self, agent: Any, since_ms: int) -> dict[str, Any]:
         if self.telemetry_store is None:
             return {"measured": False, "spent_usd": 0.0, "turns": 0, "llm_turns": 0, "unpriced_turns": 0, "unpriced_models": [],
-                    "prompt_tokens": 0, "completion_tokens": 0}
+                    "prompt_tokens": 0, "completion_tokens": 0, "chat_spent_usd": 0.0, "other_spent_usd": {}}
         with self.telemetry_store._connect() as conn:
             rows = conn.execute(
                 "SELECT model, COUNT(*) AS turns, SUM(prompt_tokens) AS prompt, SUM(completion_tokens) AS completion "
@@ -201,8 +247,29 @@ class BudgetService:
                 unpriced_models.append(str(model))
                 continue
             spent += prompt / 1_000_000 * prices[0] + completion / 1_000_000 * prices[1]
+        chat_spent = spent
+        other_by_source: dict[str, float] = {}
+        try:
+            other_rows = self.store.spend_rows(agent, since_ms)
+        except Exception as exc:  # noqa: BLE001 - sin la tabla el tope sigue con el chat
+            logger.warning("budget_spend_rows_failed agent_id=%s detail=%s", agent.agent_id, exc)
+            other_rows = []
+        for row in other_rows:
+            prompt = int(row["prompt"] or 0)
+            completion = int(row["completion"] or 0)
+            prompt_total += prompt
+            completion_total += completion
+            prices = price_for(row["model"])
+            if prices is None:
+                unpriced_models.append(str(row["model"]))
+                continue
+            cost = prompt / 1_000_000 * prices[0] + completion / 1_000_000 * prices[1]
+            spent += cost
+            other_by_source[row["source"]] = other_by_source.get(row["source"], 0.0) + cost
         return {"measured": True, "spent_usd": round(spent, 4), "turns": turns, "llm_turns": llm_turns, "unpriced_turns": unpriced,
-                "unpriced_models": sorted(set(unpriced_models)), "prompt_tokens": prompt_total, "completion_tokens": completion_total}
+                "unpriced_models": sorted(set(unpriced_models)), "prompt_tokens": prompt_total, "completion_tokens": completion_total,
+                "chat_spent_usd": round(chat_spent, 4),
+                "other_spent_usd": {source: round(value, 4) for source, value in sorted(other_by_source.items())}}
 
     def status(self, agent: Any, *, use_cache: bool = False) -> dict[str, Any]:
         now = time.time()
@@ -259,9 +326,62 @@ class BudgetService:
         from clasificacion_langchain.operations.alerts import record_event
 
         kind = "budget_limit" if state == "limit" else "budget_warning"
-        detail = (f"{agent.agent_id} ({agent.company_id}): {status['spent_usd']:.2f} de {status['settings']['monthly_limit_usd']:.2f} USD "
+        name = str(getattr(agent, "name", "") or "").strip()
+        label = f"{name} [{agent.agent_id}]" if name else agent.agent_id
+        detail = (f"{label} ({agent.company_id}): {status['spent_usd']:.2f} de {status['settings']['monthly_limit_usd']:.2f} USD "
                   f"({status['percent']}%) en {month}")
         logger.warning("%s agent_id=%s company_id=%s spent_usd=%.4f limit_usd=%.2f percent=%s action=%s", kind, agent.agent_id,
                        agent.company_id, status["spent_usd"], status["settings"]["monthly_limit_usd"], status["percent"],
                        status["settings"]["action"])
         record_event(kind, detail)
+
+
+# ------------------------------------------------------------------ gasto fuera del chat
+_STORE: BudgetStore | None = None
+_SERVICE: "BudgetService | None" = None
+
+
+def configure(service: "BudgetService | None") -> None:
+    global _STORE, _SERVICE
+    _SERVICE = service
+    _STORE = service.store if service is not None else None
+
+
+def _spend_rows(usage: TurnUsage) -> list[tuple[str, int, int, int]]:
+    totals: dict[str, list[int]] = {}
+    for call in usage.llm_calls:
+        if not call.ok or not call.model or call.provider == "tool":
+            continue
+        if call.prompt_tokens is None and call.completion_tokens is None:
+            continue
+        entry = totals.setdefault(call.model, [0, 0, 0])
+        entry[0] += 1
+        entry[1] += int(call.prompt_tokens or 0)
+        entry[2] += int(call.completion_tokens or 0)
+    return [(model, calls, prompt, completion) for model, (calls, prompt, completion) in totals.items()]
+
+
+@contextmanager
+def agent_spend(agent: Any, source: str) -> Iterator[None]:
+    """Cuenta en el tope del agente lo que gasten las llamadas LLM/embeddings del bloque.
+
+    Dentro de un turno de chat o de otro bloque de gasto no hace nada (ese turno ya lo cuenta). Nunca rompe el trabajo.
+    """
+    if current_turn() is not None or agent is None:
+        yield
+        return
+    with turn_usage(kind="spend") as usage:
+        try:
+            yield
+        finally:
+            store = _STORE
+            rows = _spend_rows(usage)
+            if store is not None and rows:
+                try:
+                    store.add_spend(agent, source, rows)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("budget_spend_record_failed agent_id=%s source=%s detail=%s", getattr(agent, "agent_id", ""), source, exc)
+                service = _SERVICE
+                if service is not None:
+                    with service._cache_lock:  # noqa: SLF001
+                        service._cache.pop(agent.agent_id, None)  # noqa: SLF001
