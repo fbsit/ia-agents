@@ -1,0 +1,152 @@
+/* Fase 19: filas de acciones/consultas con limites, formato y flujo asociado (archivo nuevo). */
+
+.ha-col-12 {
+  grid-column: span 12;
+}
+
+.ha-accounts {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 12px;
+  align-items: end;
+  padding: 16px 20px;
+}
+
+.ha-accounts .ht-account {
+  grid-column: span 4;
+}
+
+.ha-accounts-actions {
+  grid-column: span 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.ha-row {
+  display: grid;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-2);
+}
+
+.ha-row-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto auto;
+  gap: 10px;
+  align-items: center;
+}
+
+.ha-name {
+  min-width: 0;
+}
+
+.ha-name strong {
+  display: block;
+  font-size: 14px;
+  color: var(--ds-text);
+}
+
+.ha-bind {
+  width: 260px;
+  height: 32px;
+}
+
+.ha-usage {
+  padding: 2px 8px;
+  border-radius: var(--ds-radius-full);
+  border: 1px solid var(--ds-border);
+  font-size: 11px;
+  color: var(--ds-text-muted);
+  white-space: nowrap;
+}
+
+.ha-format {
+  font-size: 11px;
+  color: var(--ds-cyan);
+}
+
+.ha-expand {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--ds-text-2);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ha-expand:hover {
+  color: var(--ds-cyan);
+}
+
+.ha-panel {
+  display: grid;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--ds-border);
+}
+
+.ha-fields {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+
+.ha-field {
+  grid-column: span 3;
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ds-text-muted);
+}
+
+.ha-field--wide {
+  grid-column: span 6;
+}
+
+.ha-check {
+  grid-column: span 6;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ds-text-2);
+}
+
+@media (max-width: 1279px) {
+  .ha-row-main {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .ha-bind {
+    width: 100%;
+  }
+
+  .ha-accounts .ht-account,
+  .ha-accounts-actions {
+    grid-column: span 12;
+    justify-content: flex-start;
+  }
+
+  .ha-field,
+  .ha-field--wide,
+  .ha-check {
+    grid-column: span 6;
+  }
+}
+
+@media (max-width: 767px) {
+  .ha-field,
+  .ha-field--wide,
+  .ha-check {
+    grid-column: span 12;
+  }
+}

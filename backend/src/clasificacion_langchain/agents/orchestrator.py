@@ -3,8 +3,21 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from dataclasses import dataclass
 from urllib import error, request
+
+from clasificacion_langchain.analytics.llm_usage import record_llm_result
+from clasificacion_langchain.settings.llm_keys import is_llm_paused
+
+
+# Respaldo cuando el clasificador LLM no responde o no esta seguro: si la consulta
+# pide datos propios de la empresa, sin conocimiento cargado hay que abstenerse
+# en vez de dejar que el LLM general invente politicas, horarios o precios.
+_COMPANY_SPECIFIC_PATTERN = re.compile(
+    r"\b(nuestr[oa]s?\s+empresa|mi\s+empresa|su\s+empresa|de\s+la\s+compa(?:n|ñ)[ií]a|pol[ií]ticas?\s+intern[oa]s?|reglamento\s+intern[oa]|intern[oa]s?\s+de\s+la\s+empresa)\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -30,6 +43,8 @@ class AgentIntentOrchestrator:
         openai_api_key: str | None,
         anthropic_api_key: str | None,
     ) -> str | None:
+        if is_llm_paused():
+            return None  # tope de gasto alcanzado: sin clasificador LLM
         provider = (generation_provider or "auto").strip().lower()
         openai_key = (openai_api_key or "").strip()
         anthropic_key = (anthropic_api_key or "").strip()
@@ -79,8 +94,10 @@ class AgentIntentOrchestrator:
                         "Authorization": f"Bearer {openai_key}",
                     },
                 )
+                started_at = time.perf_counter()
                 with request.urlopen(req, timeout=self.timeout_seconds) as response:
                     body = json.loads(response.read().decode("utf-8"))
+                record_llm_result(purpose="routing", provider="openai", requested_model=generation_model, result=body, started_at=started_at)
                 content = str(
                     body.get("choices", [{}])[0].get("message", {}).get("content", "")
                 )
@@ -102,8 +119,10 @@ class AgentIntentOrchestrator:
                         "anthropic-version": "2023-06-01",
                     },
                 )
+                started_at = time.perf_counter()
                 with request.urlopen(req, timeout=self.timeout_seconds) as response:
                     body = json.loads(response.read().decode("utf-8"))
+                record_llm_result(purpose="routing", provider="anthropic", requested_model=anthropic_model, result=body, started_at=started_at)
                 blocks = body.get("content", [])
                 texts: list[str] = []
                 for block in blocks:
@@ -154,8 +173,10 @@ class AgentIntentOrchestrator:
                 openai_api_key=openai_api_key,
                 anthropic_api_key=anthropic_api_key,
             )
-            if llm_intent is not None:
+            if llm_intent is not None and llm_intent != "unknown":
                 return llm_intent
+        if _COMPANY_SPECIFIC_PATTERN.search(text):
+            return "company_specific"
         return "unknown"
 
     def decide(
@@ -171,6 +192,9 @@ class AgentIntentOrchestrator:
         openai_api_key: str | None,
         anthropic_api_key: str | None,
     ) -> OrchestrationDecision:
+        # Con conocimiento cargado la ruta es RAG salvo saludo, y el generador ya responde saludos de forma natural:
+        # el clasificador LLM (una llamada extra por mensaje) solo se usa cuando su resultado cambia la ruta.
+        has_knowledge = has_uploaded_documents or has_index_artifact
         intent = self.classify_intent(
             message=message,
             generation_provider=generation_provider,
@@ -178,7 +202,7 @@ class AgentIntentOrchestrator:
             anthropic_model=anthropic_model,
             openai_api_key=openai_api_key,
             anthropic_api_key=anthropic_api_key,
-            llm_requested=llm_requested,
+            llm_requested=llm_requested and not has_knowledge,
             llm_available=llm_available,
         )
 

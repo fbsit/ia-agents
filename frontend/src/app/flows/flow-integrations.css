@@ -1,0 +1,173 @@
+/* Fase 16: galería de plantillas y detalles de integraciones del editor (archivo nuevo). */
+
+.fi-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(3, 6, 12, 0.72);
+  backdrop-filter: blur(4px);
+}
+
+.fi-modal {
+  width: min(1120px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  display: grid;
+  gap: 16px;
+  padding: 24px;
+}
+
+.fi-modal-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: start;
+}
+
+.fi-modal-head h2 {
+  margin: 6px 0 4px;
+  font-family: var(--ds-font-headline);
+  font-size: 24px;
+  line-height: 32px;
+  color: var(--ds-text);
+}
+
+.fi-modal-sub {
+  margin: 0;
+  max-width: 80ch;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--ds-text-muted);
+}
+
+.fi-modal-sub strong {
+  color: var(--ds-text-2);
+}
+
+.fi-template-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: var(--ds-gutter);
+}
+
+.fi-template {
+  grid-column: span 6;
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  padding: 18px;
+  border-radius: var(--ds-radius-lg);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-2);
+  transition: border-color var(--ds-dur) var(--ds-ease), box-shadow var(--ds-dur) var(--ds-ease);
+}
+
+.fi-template:hover {
+  border-color: var(--ds-border-strong);
+  box-shadow: var(--ds-glow-cyan);
+}
+
+.fi-template h3 {
+  margin: 0;
+  font-family: var(--ds-font-headline);
+  font-size: 16px;
+  line-height: 24px;
+  color: var(--ds-text);
+}
+
+.fi-template > p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ds-text-muted);
+}
+
+.fi-template-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.fi-template-steps li {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--ds-radius);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-input);
+  font-size: 13px;
+}
+
+.fi-tone--cyan {
+  color: var(--ds-cyan);
+}
+
+.fi-tone--violet {
+  color: var(--ds-violet-text);
+}
+
+.fi-tone--emerald {
+  color: var(--ds-emerald);
+}
+
+.fi-tone--amber {
+  color: var(--ds-amber);
+}
+
+.fi-tone--rose {
+  color: var(--ds-rose-text);
+}
+
+.fi-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.fi-template-req {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.fi-template footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ds-border);
+  font-size: 12px;
+}
+
+.fi-list-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.fi-warnings {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+@media (max-width: 1023px) {
+  .fi-template {
+    grid-column: span 12;
+  }
+}

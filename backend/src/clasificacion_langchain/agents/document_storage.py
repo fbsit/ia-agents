@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import re
 from dataclasses import dataclass
@@ -9,6 +10,11 @@ from typing import Any, Protocol
 from uuid import uuid4
 
 from clasificacion_langchain.agents.repository import AgentDocumentRecord, AgentRecord
+
+logger = logging.getLogger(__name__)
+
+# Una copia local del indice mas vieja que esto respecto de `indexed_at` se considera de otro reindexado.
+INDEX_STALE_TOLERANCE_SECONDS = 300.0
 
 try:
     import boto3
@@ -32,6 +38,38 @@ def _env_first(*names: str) -> str:
         if value:
             return value
     return ""
+
+
+def _s3_client_config(endpoint_url: str | None) -> Any:
+    """Config de botocore segun el proveedor S3 (un solo cliente para AWS, GCS, RustFS, MinIO, R2).
+
+    - AWS S3: sin endpoint; direccionamiento virtual por defecto.
+    - Compatibles (RustFS/MinIO locales o en Railway, Cloudflare R2, GCS via
+      https://storage.googleapis.com con claves HMAC): endpoint propio y, salvo
+      que S3_FORCE_PATH_STYLE=false, direccionamiento por path (no resuelven
+      <bucket>.<host>). Los checksums CRC por defecto de botocore nuevo solo se
+      envian cuando la operacion los exige: GCS y varios compatibles los rechazan.
+    """
+    force_path_raw = os.getenv("S3_FORCE_PATH_STYLE", "").strip().lower()
+    if force_path_raw in {"true", "1", "yes"}:
+        force_path = True
+    elif force_path_raw in {"false", "0", "no"}:
+        force_path = False
+    else:
+        force_path = bool(endpoint_url)
+    if not endpoint_url and not force_path:
+        return None
+    from botocore.config import Config
+
+    kwargs: dict[str, Any] = {}
+    if force_path:
+        kwargs["s3"] = {"addressing_style": "path"}
+    if endpoint_url:
+        try:
+            return Config(request_checksum_calculation="when_required", response_checksum_validation="when_required", **kwargs)
+        except TypeError:  # botocore anterior a los checksums por defecto: no hace falta
+            pass
+    return Config(**kwargs)
 
 
 @dataclass
@@ -122,18 +160,16 @@ class S3DocumentStorage:
         self.bucket = clean_bucket
         self.prefix = clean_prefix
         client_kwargs: dict[str, Any] = {}
-        if endpoint_url:
-            # Endpoints S3-compatibles (RustFS, MinIO, R2) no resuelven <bucket>.<host>:
-            # forzar direccionamiento por path. AWS real no necesita endpoint_url.
-            from botocore.config import Config
-
-            client_kwargs["config"] = Config(s3={"addressing_style": "path"})
+        config = _s3_client_config(endpoint_url)
+        if config is not None:
+            client_kwargs["config"] = config
+        # Sin claves explicitas, boto3 usa su cadena por defecto (rol IAM, perfil, etc.).
         self.client = client or boto3.client(
             "s3",
             region_name=region_name or None,
             endpoint_url=endpoint_url or None,
-            aws_access_key_id=_env_first("RUSTFS_ACCESS_KEY", "AWS_ACCESS_KEY_ID") or None,
-            aws_secret_access_key=_env_first("RUSTFS_SECRET_KEY", "AWS_SECRET_ACCESS_KEY") or None,
+            aws_access_key_id=_env_first("S3_ACCESS_KEY_ID", "RUSTFS_ACCESS_KEY", "AWS_ACCESS_KEY_ID") or None,
+            aws_secret_access_key=_env_first("S3_SECRET_ACCESS_KEY", "RUSTFS_SECRET_KEY", "AWS_SECRET_ACCESS_KEY") or None,
             aws_session_token=os.getenv("AWS_SESSION_TOKEN") or None,
             **client_kwargs,
         )
@@ -241,11 +277,17 @@ class RoutedDocumentStorage:
         store = self.artifact_store
         return store.upload_artifact(agent_id, local_path) if store is not None else None
 
-    def ensure_index_local(self, agent_id: str, local_path: Path) -> bool:
+    def ensure_index_local(self, agent_id: str, local_path: Path, indexed_at: float | None = None) -> bool:
         # Garantiza el joblib en disco: si no esta, lo baja del store remoto (filesystem efimero).
-        if local_path.exists():
-            return True
+        # Con `indexed_at`, una copia local bastante mas vieja que el ultimo reindexado (hecho por el worker u otra
+        # replica) se reemplaza por la del bucket. La tolerancia cubre el tiempo de subida del propio constructor.
         store = self.artifact_store
+        if local_path.exists():
+            if store is None or indexed_at is None or local_path.stat().st_mtime + INDEX_STALE_TOLERANCE_SECONDS >= indexed_at:
+                return True
+            if store.download_artifact(agent_id, local_path):
+                logger.info("agent_index_refreshed agent_id=%s reason=stale_local_copy", agent_id)
+            return True
         return store.download_artifact(agent_id, local_path) if store is not None else False
 
     def delete_index(self, agent_id: str) -> None:
@@ -298,9 +340,10 @@ def build_document_storage_from_env(knowledge_root: str | Path) -> RoutedDocumen
     s3_storage: S3DocumentStorage | None = None
 
     if backend == "s3":
-        bucket = _env_first("RUSTFS_BUCKET", "S3_BUCKET")
-        region_name = _env_first("RUSTFS_REGION", "S3_REGION") or None
-        endpoint_url = _env_first("RUSTFS_ENDPOINT", "S3_ENDPOINT_URL") or None
+        # S3_* es la configuracion canonica; RUSTFS_* / AWS_* quedan como alias heredados.
+        bucket = _env_first("S3_BUCKET", "RUSTFS_BUCKET")
+        region_name = _env_first("S3_REGION", "RUSTFS_REGION", "AWS_REGION", "AWS_DEFAULT_REGION") or None
+        endpoint_url = _env_first("S3_ENDPOINT_URL", "RUSTFS_ENDPOINT") or None
         s3_storage = S3DocumentStorage(
             bucket=bucket,
             prefix=os.getenv("S3_PREFIX", "agents"),

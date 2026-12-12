@@ -61,6 +61,13 @@ def public_widget_chat(
     if retry_after is not None:
         raise HTTPException(status_code=429, detail=f"Rate limit excedido. Retry after {retry_after}s")
     session_id = public_widget_session_id(payload.widget_id, payload.session_id)
+    subject = None
+    memory_service = getattr(runtime, "memory_service", None)
+    if memory_service is not None:
+        subject, _warning = memory_service.widget_subject(
+            agent, user_id=payload.user_id, user_hash=payload.user_hash, email=payload.user_email, name=payload.user_name,
+            memory_visitor_id=payload.memory_visitor_id, visitor_id=payload.visitor_id, session_id=session_id,
+        )
     answer = runtime.agent_service.chat(
         agent=agent,
         message=payload.message,
@@ -74,7 +81,9 @@ def public_widget_chat(
         # etc.) para tratar la conversacion como canal web: con "widget" ninguna
         # de esas ramas web se activaba.
         channel="widget_public",
+        subject=subject,
     )
+    memory = answer.memory or {}
     return PublicWidgetChatResponsePayload(
         widget_id=payload.widget_id,
         session_id=session_id,
@@ -88,6 +97,12 @@ def public_widget_chat(
         cart_action=answer.cart_action,
         cart_actions=answer.cart_actions,
         products=answer.products,
+        pending_action=answer.pending_action,
+        tool_calls=answer.tool_calls,
+        display_blocks=answer.display_blocks,
+        # Al widget solo le llega el modo y si la identidad quedo verificada (no la lista de memorias).
+        memory={"mode": memory.get("mode"), "hint": bool(memory.get("hint")),
+                "verified": bool((memory.get("subject") or {}).get("verified"))} if memory else None,
     )
 
 

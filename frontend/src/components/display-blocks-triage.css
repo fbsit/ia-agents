@@ -1,0 +1,140 @@
+/* Fase 20: triage de correos (grupos por categoria de Gmail, totales, Ver mas). Archivo nuevo. */
+
+.dbt-triage {
+  gap: 8px;
+}
+
+.dbt-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ds-text-2);
+}
+
+.dbt-header strong {
+  color: var(--ds-text);
+  font-weight: 600;
+}
+
+.dbt-header i {
+  color: var(--ds-cyan);
+}
+
+.dbt-approx {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--ds-text-dim);
+}
+
+.dbt-cat {
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-md);
+  padding: 6px 8px 8px;
+  background: transparent;
+}
+
+.dbt-cat[open] > summary {
+  margin-bottom: 6px;
+}
+
+.dbt-cat-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ds-text-2);
+  user-select: none;
+}
+
+.dbt-cat-head::-webkit-details-marker {
+  display: none;
+}
+
+.dbt-cat-head::after {
+  content: "\25B8";
+  margin-left: 2px;
+  font-size: 10px;
+  color: var(--ds-text-dim);
+  transition: transform 120ms ease;
+}
+
+.dbt-cat[open] > .dbt-cat-head::after {
+  transform: rotate(90deg);
+}
+
+.dbt-count {
+  padding: 0 7px;
+  border-radius: var(--ds-radius-full);
+  border: 1px solid var(--ds-border);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ds-text-muted);
+}
+
+.dbt-cat--importante .dbt-cat-head i {
+  color: #f59e0b;
+}
+
+.dbt-cat--personal .dbt-cat-head i {
+  color: var(--ds-cyan);
+}
+
+.dbt-cat--promociones .dbt-cat-head,
+.dbt-cat--social .dbt-cat-head,
+.dbt-cat--foros .dbt-cat-head {
+  color: var(--ds-text-muted);
+}
+
+.dbt-address {
+  margin-top: -2px;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dbt-clip {
+  margin-right: 4px;
+  font-size: 11px;
+  color: var(--ds-text-dim);
+}
+
+.dbt-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.dbt-badge {
+  padding: 0 6px;
+  border-radius: var(--ds-radius-full);
+  border: 1px solid var(--ds-border);
+  font-size: 10px;
+  line-height: 16px;
+  color: var(--ds-text-dim);
+}
+
+.dbt-more {
+  justify-self: start;
+}
+
+.dbt-more:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.pg-tools-hint {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: var(--ds-radius);
+  border: 1px dashed var(--ds-border-strong);
+  font-size: 11px;
+  color: var(--ds-text-muted);
+}

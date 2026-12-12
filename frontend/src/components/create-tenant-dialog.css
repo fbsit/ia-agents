@@ -1,0 +1,97 @@
+/* Modal de alta de tenant (POST /orgs). Compartido por /dashboard y /tenants.
+   Archivo propio para que el dev server lo recoja sin reinicio. */
+
+.tn-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(7, 11, 20, 0.72);
+  backdrop-filter: blur(4px);
+}
+
+.tn-modal {
+  width: min(480px, 100%);
+  display: grid;
+  gap: 16px;
+  padding: 20px;
+  border-radius: var(--ds-radius-lg);
+  border: 1px solid var(--ds-border-edge);
+  background: var(--ds-surface-2);
+  backdrop-filter: var(--ds-blur-2);
+  box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.6);
+}
+
+.tn-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tn-modal-head h2 {
+  margin: 4px 0 0;
+  font-family: var(--ds-font-headline);
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  color: var(--ds-text);
+}
+
+.tn-modal-icon-btn {
+  width: 40px;
+  min-height: 40px;
+  height: 40px;
+  padding: 0;
+}
+
+.tn-modal-btn {
+  min-height: 40px;
+  height: 40px;
+  padding: 0 16px;
+}
+
+.tn-modal .ds-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.tn-form {
+  display: grid;
+  gap: 16px;
+}
+
+.tn-field {
+  display: grid;
+  gap: 8px;
+}
+
+.tn-field input {
+  height: 40px;
+  padding: 0 12px;
+  border-radius: var(--ds-radius);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-input);
+  font-family: var(--ds-font-mono);
+  font-size: 13px;
+  color: var(--ds-text);
+  outline: none;
+}
+
+.tn-field input::placeholder {
+  color: var(--ds-placeholder);
+}
+
+.tn-field input:focus {
+  border-color: rgba(0, 240, 255, 0.6);
+  box-shadow: 0 0 8px rgba(0, 240, 255, 0.2);
+}
+
+.tn-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

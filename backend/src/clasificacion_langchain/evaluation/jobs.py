@@ -11,6 +11,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from clasificacion_langchain.persistence import dbapi
 
 
 logger = logging.getLogger(__name__)
@@ -77,7 +78,7 @@ class SQLiteEvaluationJobStore(EvaluationJobStore):
         self._ensure_schema()
 
     def _connect(self):
-        return sqlite3.connect(self.db_path, check_same_thread=False)
+        return dbapi.connect(self.db_path, check_same_thread=False)
 
     def _ensure_schema(self) -> None:
         with self._connect() as conn:

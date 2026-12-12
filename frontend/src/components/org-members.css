@@ -1,0 +1,29 @@
+.om { display: flex; flex-direction: column; gap: 14px; }
+.om-roles { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.om-roles li { display: flex; gap: 10px; align-items: baseline; color: var(--ds-text-muted); font-size: 13px; }
+.om-role { min-width: 108px; justify-content: center; }
+.om-role--admin { color: var(--ds-cyan); border-color: var(--ds-border-edge); background: var(--ds-cyan-soft); }
+.om-role--operator { color: var(--ds-violet-text); border-color: var(--ds-violet-soft); background: var(--ds-violet-soft); }
+.om-notice { margin: 0; color: var(--ds-emerald); font-size: 13px; display: flex; gap: 6px; align-items: center; }
+.om-add { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; padding: 12px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-lg); background: var(--ds-surface-2); }
+.om-field { display: flex; flex-direction: column; gap: 4px; flex: 1 1 240px; font-size: 12px; color: var(--ds-text-muted); }
+.om-field--role { flex: 0 1 180px; }
+.om-field input, .om-field select, .om-row select {
+  background: var(--ds-input); color: var(--ds-text); border: 1px solid var(--ds-border-strong); border-radius: var(--ds-radius-md);
+  padding: 8px 10px; font: inherit; font-size: 14px; min-height: 38px;
+}
+.om-field input:focus-visible, .om-field select:focus-visible, .om-row select:focus-visible { outline: 2px solid var(--ds-cyan); outline-offset: 1px; }
+.om-help { margin: 0; flex-basis: 100%; font-size: 12.5px; color: var(--ds-text-dim); }
+.om-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-lg); }
+.om-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--ds-border); }
+.om-row:last-child { border-bottom: 0; }
+.om-who { flex: 1 1 220px; display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.om-who strong { font-weight: 600; color: var(--ds-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.om-row select { min-width: 150px; }
+.om-confirm { display: inline-flex; gap: 6px; }
+.om-danger { background: var(--ds-rose); color: #fff; border-color: var(--ds-rose); }
+@media (max-width: 640px) {
+  .om-roles li { flex-direction: column; gap: 2px; }
+  .om-field--role { flex: 1 1 100%; }
+  .om-row select { flex: 1 1 auto; }
+}

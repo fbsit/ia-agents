@@ -1,0 +1,143 @@
+/* Fase 22: tiendas del tenant (archivo nuevo). */
+
+.sc-root {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 12px;
+}
+
+.sc-icon {
+  background: rgba(16, 185, 129, 0.12);
+  color: var(--ds-emerald);
+}
+
+.sc-list,
+.sc-form {
+  display: grid;
+  gap: 10px;
+}
+
+.sc-store {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-2);
+}
+
+.sc-store-head,
+.sc-form-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.sc-store-head strong,
+.sc-form-head strong {
+  color: var(--ds-text);
+  font-size: 14px;
+}
+
+.sc-status {
+  padding: 1px 9px;
+  border-radius: var(--ds-radius-full);
+  border: 1px solid var(--ds-border);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.sc-status.is-ok {
+  border-color: rgba(16, 185, 129, 0.45);
+  color: var(--ds-emerald);
+}
+
+.sc-status.is-warn {
+  border-color: rgba(245, 158, 11, 0.5);
+  color: #f59e0b;
+}
+
+.sc-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sc-cap,
+.sc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  border-radius: var(--ds-radius-full);
+  border: 1px solid var(--ds-border);
+  font-size: 11px;
+  color: var(--ds-text-dim);
+}
+
+.sc-cap.is-on {
+  border-color: rgba(34, 211, 238, 0.45);
+  color: var(--ds-text-2);
+}
+
+.sc-fields {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.sc-field {
+  grid-column: span 6;
+  min-width: 0;
+}
+
+.sc-field--wide {
+  grid-column: span 12;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.sc-json {
+  height: auto;
+  min-height: 80px;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 18px;
+  resize: vertical;
+}
+
+.sc-tooltest {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: start;
+}
+
+.sc-result {
+  grid-column: 1 / -1;
+  max-height: 260px;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: var(--ds-radius);
+  border: 1px solid var(--ds-border);
+  font-size: 11px;
+  color: var(--ds-text-2);
+}
+
+.sc-add {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 900px) {
+  .sc-field {
+    grid-column: span 12;
+  }
+
+  .sc-tooltest {
+    grid-template-columns: 1fr;
+  }
+}

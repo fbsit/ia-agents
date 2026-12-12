@@ -1,0 +1,46 @@
+/* Fase 19: seccion de acciones estandar en la galeria de plantillas (archivo nuevo). */
+
+.fi-standard {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--ds-radius-lg);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  background: rgba(16, 185, 129, 0.04);
+}
+
+.fi-standard-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.fi-standard-item {
+  grid-column: span 4;
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  padding: 10px 12px;
+  border-radius: var(--ds-radius-md);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-2);
+  font-size: 13px;
+  color: var(--ds-text);
+}
+
+.fi-standard-item .ds-btn {
+  justify-self: start;
+  margin-top: 4px;
+}
+
+@media (max-width: 1023px) {
+  .fi-standard-item {
+    grid-column: span 6;
+  }
+}
+
+@media (max-width: 767px) {
+  .fi-standard-item {
+    grid-column: span 12;
+  }
+}

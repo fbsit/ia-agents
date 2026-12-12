@@ -24,6 +24,12 @@ This document defines the internal request/response contract between `platform-a
   - `PUT /agents/{agentId}/channels/whatsapp/config`
   - `POST /agents/{agentId}/channels/whatsapp/validate`
   - `POST /agents/{agentId}/chat`
+  - `POST /agents/{agentId}/feedback`
+  - `GET /agents/{agentId}/retrieval/compare`
+  - `POST /agents/{agentId}/retrieval/decision`
+  - `GET /agents/{agentId}/retrieval/decision-history`
+  - `POST /agents/{agentId}/index/builds`
+  - `GET /agents/{agentId}/index/builds/{buildId}`
 
 ## Internal headers
 
@@ -126,6 +132,22 @@ Response body:
 
 - `AiAgentResponse`
 
+Spring calls the engine through `JdkClientHttpRequestFactory` (`java.net.http`, HTTP/1.1): `HttpURLConnection` does not support `PATCH`.
+
+## Agent config versions (Spring -> Python)
+
+Every config save (agent `PATCH`, memory, tools, voice and budget `PUT`) records a version of the agent's whole editable
+config in the engine (`agents/versions.py`, table `agent_config_versions`). Documents are not versioned.
+
+- `GET /internal/ai/agents/{agent_id}/versions`: list, newest first, with changed sections
+- `GET /internal/ai/agents/{agent_id}/versions/compare?from_v=&to_v=`: field-by-field changes
+- `GET /internal/ai/agents/{agent_id}/versions/{number}`: snapshot, changes vs previous, changes a restore would apply
+- `POST /internal/ai/agents/{agent_id}/versions/{number}/restore`: applies it section by section (a failing section is
+  reported in `failed`, the rest is applied) and records a new version
+
+Spring proxies the same paths under `/agents/{agentId}/versions` (`AgentVersionController`); restore is audited as
+`agent.version.restore`.
+
 ## Agent delete payload (Spring -> Python)
 
 Internal route in Python used by Spring:
@@ -209,6 +231,78 @@ Response body (`AiAgentChatResponse`):
 - `response_mode`
 - `fallback_applied`
 - `retrieval_min_score`
+
+## Feedback, retrieval y reindexado asincrono (Spring -> Python)
+
+Rutas internas en Python (`api/routes/internal.py`, misma logica que las rutas autenticadas via
+`api/support/agent_views.py`). El agente se valida contra `X-Company-Id` + `X-Org-Id` (404 si no
+pertenece al tenant). Spring las expone en `AgentQualityController` con el tenant resuelto por
+membresia (`company_id` / `org_id` por query o en el cuerpo; Spring los quita del cuerpo antes de
+reenviarlo).
+
+| Python (interna) | Spring (consola) | Rol | Cuerpo | Respuesta |
+|---|---|---|---|---|
+| `POST /internal/ai/agents/{id}/feedback` | `POST /agents/{id}/feedback` | operator | `{rating: "up"\|"down", question, answer, sources?: [], comment?, expected_answer?, session_id?, source_channel?}` | `AgentFeedbackSummaryPayload` `{company_id, agent_id, feedback_total, thumbs_up, thumbs_down, positive_rate, with_comment, with_expected_answer}`; 400 si `rating` invalido |
+| `GET /internal/ai/agents/{id}/retrieval/compare?since_days=30` | `GET /agents/{id}/retrieval/compare?since_days=30` | operator | - | `RetrievalComparisonPayload` `{company_id, agent_id, current_backend, baseline_backend, current, baseline, grounded_rate_delta, fallback_rate_delta, score_delta, latency_delta_ms}`; `current`/`baseline` = `{backend, queries_total, answers_with_sources, fallback_count, avg_retrieval_score, avg_latency_ms}` |
+| `POST /internal/ai/agents/{id}/retrieval/decision` | `POST /agents/{id}/retrieval/decision` | admin | `{decision (2-80), current_backend, baseline_backend?, reason (6-800), grounded_rate_delta?, fallback_rate_delta?, score_delta?, latency_delta_ms?}`; backends: `auto\|tfidf\|dense_openai\|hybrid` | `RagDecisionRecordPayload` `{recorded_at, agent_id, company_id, decision, current_backend, baseline_backend, reason, *_delta}`; 400 si invalido |
+| `GET /internal/ai/agents/{id}/retrieval/decision-history` | `GET /agents/{id}/retrieval/decision-history` | operator | - | `List<RagDecisionRecordPayload>` (ultimas 20) |
+| `POST /internal/ai/agents/{id}/index/builds` | `POST /agents/{id}/index/builds` | admin | opcional | **202** `AgentIndexBuildPayload` |
+| `GET /internal/ai/agents/{id}/index/builds/{buildId}` | `GET /agents/{id}/index/builds/{buildId}` | operator | - | 200 `AgentIndexBuildPayload`, 404 si no existe |
+
+`AgentIndexBuildPayload` = `{build_id, agent_id, status: "queued"|"running"|"done"|"failed", backend?, total_documents?, total_chunks?, error?, created_at?, started_at?, finished_at? (ISO UTC), duration_ms?}`.
+`GET /index/status` agrega `latest_build` (mismo payload o `null`); en Spring es `AiAgentIndexBuildResponse`.
+Los builds se proxean con `AiEngineClient.internalExchange`, que conserva el status HTTP del motor (202/404).
+
+## Plan, cobro y panel de plataforma (Spring -> Python)
+
+| Spring | Python (`/internal/ai...`) | Rol |
+|---|---|---|
+| `GET /billing` | `GET /billing` | operator |
+| `POST /billing/checkout` `{plan_key, currency, provider?, email?, success_url, cancel_url}` | igual | admin (auditado `billing.checkout`) |
+| `POST /billing/cancel` | igual | admin (auditado `billing.cancel`) |
+| `GET /platform/me` | — (Spring responde `{platform_admin}`) | cualquiera |
+| `GET /platform/overview`, `GET /platform/tenants` | igual | `PLATFORM_ADMIN_EMAILS` |
+| `PUT /platform/tenants/{company_id}`, `POST /platform/tenants/{company_id}/payments` | igual | `PLATFORM_ADMIN_EMAILS` (auditado `platform.*`) |
+
+Las rutas `/platform/*` se firman con `X-Company-Id: __platform__` y `X-Org-Id: __platform__`; el motor las rechaza con
+cualquier otro tenant. Los webhooks de pago no pasan por Spring: `POST {motor publico}/api/public/billing/webhooks/stripe|mercadopago`.
+Propiedad nueva: `app.platform.admin-emails` (`PLATFORM_ADMIN_EMAILS`).
+
+## Roles y miembros (solo Spring)
+
+Los roles viven en `memberships.role` de platform-api y no viajan al motor (las rutas internas
+confian en el gateway firmado). Valores: `admin` y `operator`. El historico `owner` se migra a
+`admin` al arrancar (`schema.sql`) y, si aparece, se trata como `admin`. El creador de una org es
+`admin`.
+
+Regla centralizada (`security/OrgRoleGuard`): cada punto que resuelve la org efectiva del request
+(`AiGatewayService.resolveContext`, `CatalogService`, `ConnectionsService`,
+`StandardActionsService`, `CommerceWorkflowService`, `OrgMembersService`) llama
+`OrgRoleGuard.enforce(rol en esa org)`. El rol requerido sale del endpoint: `@RequireRole(...)` si
+lo tiene, si no GET/HEAD/OPTIONS = `operator` y POST/PUT/PATCH/DELETE = `admin`. Excepciones
+anotadas como `operator`: chat (`POST /agents/{id}/chat`), feedback, todo `/agents/{id}/evaluation/*`,
+`POST /media/transcriptions`, atencion humana (`/conversations/{sid}/reply|takeover|release`),
+voz de prueba (`/voice/turn|speak|transcribe`), confirmar/cancelar acciones del chat y
+`POST /agents/{id}/commerce/simulate`. El token de integracion (`app.integration.service-token`)
+no tiene rol y no pasa por esta regla. `POST /orgs` lo puede hacer cualquier usuario autenticado.
+
+Rechazo: `403 {"detail": "Esta accion requiere rol admin en la organizacion", "code": "ROLE_FORBIDDEN", "required_role": "admin"}`.
+
+La consola conoce el rol del usuario por org en `GET /me` (`memberships[].{org_id, role}`) y en
+`GET /orgs` (`[].role`), ya normalizados a `admin|operator`.
+
+Miembros (`TenancyController` + `OrgMembersService`):
+
+| Metodo y ruta | Rol | Cuerpo | Respuesta |
+|---|---|---|---|
+| `GET /orgs/{orgId}/members` | operator | - | `[{user_id, email, role, created_at}]` |
+| `POST /orgs/{orgId}/members` | admin | `{email, role: "admin"\|"operator"}` | 201 miembro; 404 si el email no esta registrado; 409 si ya es miembro; 400 rol invalido |
+| `PATCH /orgs/{orgId}/members/{userId}` | admin | `{role}` | 200 miembro; 404 si no es miembro; 409 si deja la org sin admin |
+| `DELETE /orgs/{orgId}/members/{userId}` | admin | - | `{status: "removed", org_id, user_id}`; 409 si es el ultimo admin |
+
+Solo se agregan usuarios ya registrados (no hay invitaciones pendientes). Un cambio de membresia
+invalida el cache de identidad del gateway (`MembershipChangedEvent`), asi el rol nuevo rige en el
+request siguiente.
 
 ## Error envelope
 

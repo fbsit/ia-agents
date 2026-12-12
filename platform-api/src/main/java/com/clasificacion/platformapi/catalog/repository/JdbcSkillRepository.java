@@ -1,5 +1,6 @@
 package com.clasificacion.platformapi.catalog.repository;
 
+import com.clasificacion.platformapi.catalog.domain.PublishedSkillDefinition;
 import com.clasificacion.platformapi.catalog.domain.Skill;
 import java.time.Instant;
 import java.util.List;
@@ -173,6 +174,37 @@ public class JdbcSkillRepository {
             "SELECT COALESCE(MAX(version), 0) FROM skill_versions WHERE skill_id = ?",
             Integer.class,
             skillId
+        );
+    }
+
+    public Optional<String> findVersionDefinition(String skillId, int version) {
+        List<String> rows = jdbcTemplate.query(
+            "SELECT definition_json FROM skill_versions WHERE skill_id = ? AND version = ?",
+            (rs, rowNum) -> rs.getString("definition_json"),
+            skillId,
+            version
+        );
+        return rows.stream().findFirst();
+    }
+
+    /** Skills publicadas del tenant con la definicion de su ultima version publicada. */
+    public List<PublishedSkillDefinition> listPublishedDefinitions(String orgId, String companyId) {
+        return jdbcTemplate.query(
+            """
+            SELECT s.skill_id, s.name, sv.version, sv.definition_json
+            FROM skills s
+            JOIN skill_versions sv ON sv.skill_id = s.skill_id
+            WHERE s.org_id = ? AND s.company_id = ? AND s.status = 'published'
+              AND sv.version = (SELECT MAX(version) FROM skill_versions x WHERE x.skill_id = s.skill_id)
+            """,
+            (rs, rowNum) -> new PublishedSkillDefinition(
+                rs.getString("skill_id"),
+                rs.getString("name"),
+                rs.getInt("version"),
+                rs.getString("definition_json")
+            ),
+            orgId,
+            companyId
         );
     }
 
