@@ -197,6 +197,18 @@ def tune_answer_style(answer: str, query: str | None = None) -> str:
     return "\n".join(deduped)
 
 
+def channel_length_limits(channel: str | None) -> tuple[int, int]:
+    """(max_chars, max_lines) del canal: la misma tabla que aplica enforce_channel_response_contract."""
+    clean_channel = (channel or "").strip().lower()
+    if "whatsapp" in clean_channel:
+        return 420, 3
+    if clean_channel in {"web", "widget_web", "widget_public"}:
+        return 560, 4
+    if clean_channel == "voice":
+        return 480, 4  # ~30 s hablado; el canal de voz ademas limpia markdown antes de leer
+    return 700, 4
+
+
 def enforce_channel_response_contract(
     answer: str,
     *,
@@ -208,17 +220,7 @@ def enforce_channel_response_contract(
     if not normalized:
         return ""
 
-    max_chars = 700
-    max_lines = 4
-    if "whatsapp" in clean_channel:
-        max_chars = 420
-        max_lines = 3
-    elif clean_channel in {"web", "widget_web", "widget_public"}:
-        max_chars = 560
-        max_lines = 4
-    elif clean_channel == "voice":
-        max_chars = 480  # ~30 s hablado; el canal de voz ademas limpia markdown antes de leer
-        max_lines = 4
+    max_chars, max_lines = channel_length_limits(clean_channel)
 
     lines = [line.strip() for line in normalized.split("\n") if line.strip()]
     compacted: list[str] = []

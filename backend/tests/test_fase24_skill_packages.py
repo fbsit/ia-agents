@@ -59,7 +59,7 @@ class FakeClient:
         self.text, self.error = text, error
         self.calls: list[tuple[str, list]] = []
 
-    def complete(self, system: str, messages: list, tools: object) -> LlmTurn:
+    def complete(self, system: str, messages: list, tools: object, allow_tools: bool = True) -> LlmTurn:
         self.calls.append((system, messages))
         if self.error:
             raise self.error
@@ -294,7 +294,7 @@ class RepairingClient(FakeClient):
         super().__init__()
         self.outputs = list(outputs)
 
-    def complete(self, system: str, messages: list, tools: object) -> LlmTurn:
+    def complete(self, system: str, messages: list, tools: object, allow_tools: bool = True) -> LlmTurn:
         self.calls.append((system, [dict(m) for m in messages]))
         return LlmTurn(text=self.outputs.pop(0))
 
@@ -369,7 +369,7 @@ class ScriptedLLM:
     def __init__(self) -> None:
         self.tool_messages: list[str] = []
 
-    def complete(self, system: str, messages: list, tools: object) -> LlmTurn:
+    def complete(self, system: str, messages: list, tools: object, allow_tools: bool = True) -> LlmTurn:
         tool_results = [m["content"] for m in messages if m.get("role") == "tool"]
         if not tool_results:
             return LlmTurn(text="", tool_calls=[{"id": "c1", "name": "crear_diagrama",

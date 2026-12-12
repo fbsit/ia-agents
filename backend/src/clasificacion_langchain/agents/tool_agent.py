@@ -396,13 +396,15 @@ def build_pending_store(sqlite_db_path: str) -> PendingActionStore:
 class LlmTurn:
     text: str
     tool_calls: list[dict[str, Any]] = field(default_factory=list)  # {id, name, args}
+    stop_reason: str = ""  # end_turn | tool_use | max_tokens | refusal ... (vacio si el proveedor no lo informa)
 
 
 class ToolLlmClient(Protocol):
     provider: str
     model: str
 
-    def complete(self, system: str, messages: list[dict[str, Any]], tools: list[AgentTool] | None) -> LlmTurn: ...
+    def complete(self, system: str, messages: list[dict[str, Any]], tools: list[AgentTool] | None,
+                 allow_tools: bool = True) -> LlmTurn: ...
 
 
 def _http_client(transport: Any, timeout: float) -> httpx.Client:
@@ -433,12 +435,15 @@ class OpenAIToolClient:
                 out.append({"role": item["role"], "content": item["content"]})
         return out
 
-    def complete(self, system: str, messages: list[dict[str, Any]], tools: list[AgentTool] | None) -> LlmTurn:
+    def complete(self, system: str, messages: list[dict[str, Any]], tools: list[AgentTool] | None,
+                 allow_tools: bool = True) -> LlmTurn:
         body: dict[str, Any] = {"model": self.model, "temperature": 0.1, "messages": self._messages(system, messages)}
         if self.max_tokens:
             body["max_completion_tokens"] = self.max_tokens
         if tools:
             body["tools"] = [{"type": "function", "function": {"name": t.name, "description": t.description[:1000], "parameters": json_schema(t.params)}} for t in tools]
+            if not allow_tools:
+                body["tool_choice"] = "none"
         started = time.perf_counter()
         try:
             with _http_client(self.transport, self.timeout) as client:
@@ -460,7 +465,8 @@ class OpenAIToolClient:
             except ValueError:
                 args = {"_invalid_json": function.get("arguments")}
             calls.append({"id": call.get("id") or uuid.uuid4().hex, "name": function.get("name"), "args": args})
-        return LlmTurn(text=str(message.get("content") or ""), tool_calls=calls)
+        finish = str(((result.get("choices") or [{}])[0] or {}).get("finish_reason") or "")
+        return LlmTurn(text=str(message.get("content") or ""), tool_calls=calls, stop_reason="max_tokens" if finish == "length" else finish)
 
 
 class AnthropicToolClient:
@@ -481,6 +487,8 @@ class AnthropicToolClient:
                 out.append({"role": "assistant", "content": blocks})
             elif item["role"] == "tool":
                 block = {"type": "tool_result", "tool_use_id": item["tool_call_id"], "content": item["content"]}
+                if item.get("is_error"):
+                    block["is_error"] = True
                 if out and out[-1]["role"] == "user" and isinstance(out[-1]["content"], list):
                     out[-1]["content"].append(block)
                 else:
@@ -489,10 +497,14 @@ class AnthropicToolClient:
                 out.append({"role": item["role"], "content": item["content"]})
         return out
 
-    def complete(self, system: str, messages: list[dict[str, Any]], tools: list[AgentTool] | None) -> LlmTurn:
+    def complete(self, system: str, messages: list[dict[str, Any]], tools: list[AgentTool] | None,
+                 allow_tools: bool = True) -> LlmTurn:
         body: dict[str, Any] = {"model": self.model, "max_tokens": self.max_tokens or 1024, "temperature": 0.1, "system": system, "messages": self._messages(messages)}
         if tools:
             body["tools"] = [{"name": t.name, "description": t.description[:1000], "input_schema": json_schema(t.params)} for t in tools]
+            if not allow_tools:
+                # El historial ya trae bloques tool_use/tool_result: las herramientas se siguen declarando y se apagan con tool_choice.
+                body["tool_choice"] = {"type": "none"}
         started = time.perf_counter()
         try:
             with _http_client(self.transport, self.timeout) as client:
@@ -514,7 +526,7 @@ class AnthropicToolClient:
                 texts.append(str(block.get("text") or ""))
             elif block.get("type") == "tool_use":
                 calls.append({"id": block.get("id") or uuid.uuid4().hex, "name": block.get("name"), "args": block.get("input") or {}})
-        return LlmTurn(text="\n".join(t for t in texts if t).strip(), tool_calls=calls)
+        return LlmTurn(text="\n".join(t for t in texts if t).strip(), tool_calls=calls, stop_reason=str(result.get("stop_reason") or ""))
 
 
 # ================================================================ orchestrator
@@ -664,7 +676,9 @@ class ToolAgent:
         by_name = {tool.name: tool for tool in tools}
         step = start_step
         while True:
-            turn = client.complete(system, messages, tools if step < MAX_TOOL_STEPS else None)
+            turn = client.complete(system, messages, tools, allow_tools=step < MAX_TOOL_STEPS)
+            if turn.stop_reason in {"max_tokens", "refusal"}:
+                logger.warning("agent_tool_turn_stopped agent_id=%s reason=%s step=%s", agent.agent_id, turn.stop_reason, step)
             if not turn.tool_calls or step >= MAX_TOOL_STEPS:
                 answer = turn.text.strip() or "No pude completar la solicitud con las herramientas disponibles."
                 return ToolTurnResult(answer=answer, tool_calls=executed, display_blocks=displays)
@@ -672,13 +686,13 @@ class ToolAgent:
             for index, call in enumerate(turn.tool_calls):
                 tool = by_name.get(str(call.get("name")))
                 if tool is None:
-                    messages.append({"role": "tool", "tool_call_id": call["id"], "content": "Error: herramienta no habilitada para este agente."})
+                    messages.append({"role": "tool", "tool_call_id": call["id"], "content": "Error: herramienta no habilitada para este agente.", "is_error": True})
                     executed.append({"name": call.get("name"), "status": "rejected", "duration_ms": 0, "error": "no habilitada"})
                     continue
                 try:
                     args = validate_args(tool.params, call.get("args") or {})
                 except ToolArgsError as exc:
-                    messages.append({"role": "tool", "tool_call_id": call["id"], "content": f"Error: {exc}"})
+                    messages.append({"role": "tool", "tool_call_id": call["id"], "content": f"Error: {exc}", "is_error": True})
                     executed.append({"name": tool.name, "status": "invalid_args", "duration_ms": 0, "error": str(exc)})
                     continue
                 if tool.side_effect == "write":
@@ -691,7 +705,9 @@ class ToolAgent:
                     lead = turn.text.strip()
                     answer = (lead + "\n\n" if lead else "") + "Antes de ejecutar necesito tu confirmacion:\n" + action["preview"]
                     return ToolTurnResult(answer=answer, tool_calls=executed, pending_action=self.public_action(action), display_blocks=displays)
-                messages.append({"role": "tool", "tool_call_id": call["id"], "content": self._execute(agent, tool, args, session_id, executed, displays, tools)})
+                content = self._execute(agent, tool, args, session_id, executed, displays, tools)
+                messages.append({"role": "tool", "tool_call_id": call["id"], "content": content,
+                                 **({"is_error": True} if executed and executed[-1].get("status") in {"error", "limited"} else {})})
             step += 1
 
     def _limit_refusal(self, agent: Any, tool: AgentTool, args: dict[str, Any], session_id: str) -> str | None:
@@ -929,7 +945,7 @@ class ToolAgent:
         answer = "Entendido, cancele la accion. No se realizo ningun cambio."
         if client is not None and not action.get("deterministic"):
             try:
-                turn = client.complete(system, messages, None)
+                turn = client.complete(system, messages, self.tools_for(agent), allow_tools=False)
                 answer = turn.text.strip() or answer
             except Exception as exc:  # noqa: BLE001
                 logger.warning("agent_cancel_llm_failed detail=%s", exc)
@@ -946,6 +962,7 @@ def build_system_prompt(*, objective: str | None, tone: str | None, system_rules
         f"Tono: {tone or 'profesional y cercano'}.\n"
         f"Reglas del rol: {system_rules or 'Sin reglas adicionales.'}\n"
         "Usa las herramientas solo cuando sean necesarias para cumplir la solicitud; no inventes datos que una herramienta debe obtener.\n"
+        f"En cada mensaje puedes hacer como maximo {MAX_TOOL_STEPS} rondas de llamadas a herramientas; despues debes responder con lo que tengas.\n"
         + (f"Las herramientas {', '.join(writes)} modifican datos: el sistema pedira confirmacion al usuario antes de ejecutarlas.\n" if writes else "")
         + "Cuando un resultado diga que ya se mostraron tarjetas al usuario, no repitas esos datos: agrega solo un comentario breve (1-2 oraciones, sin listas ni negritas).\n"
         + "Nunca afirmes un total o una cantidad que la herramienta no devolvio: usa los campos total / total_exacto / total_texto / hay_mas; "

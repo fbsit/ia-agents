@@ -103,6 +103,14 @@ def build_role_context(agent: AgentRecord, channel: str | None) -> RoleContext:
     elif channel_name.lower() == "voice":
         runtime_context += VOICE_RUNTIME_NOTE
 
+    from clasificacion_langchain.rag.generation import channel_length_limits
+
+    max_chars, max_lines = channel_length_limits(channel_name)
+    system_rules = (system_rules or "").rstrip() + (
+        f"\nLargo de la respuesta en este canal: como maximo {max_chars} caracteres y {max_lines} lineas; "
+        "lo que pase de ese largo se corta antes de enviarse."
+    )
+
     base_objective = (agent.objective or "").strip()
     merged_objective = role_objective if not base_objective else f"{role_objective} Objetivo adicional del tenant: {base_objective}"
 

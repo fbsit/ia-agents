@@ -113,7 +113,7 @@ def test_spoken_confirmations() -> None:
 class ScriptedLLM:
     provider, model = "fake", "fake"
 
-    def complete(self, system, messages, tools):
+    def complete(self, system, messages, tools, allow_tools=True):
         if not any(m.get("role") == "tool" for m in messages):
             return LlmTurn(text="", tool_calls=[{"id": "c1", "name": "tarea_de_codigo",
                                                  "args": {"proyecto": "clasificacion", "instruccion": "Agrega un test para el canal de voz"}}])

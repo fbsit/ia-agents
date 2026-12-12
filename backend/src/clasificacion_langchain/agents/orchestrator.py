@@ -189,6 +189,9 @@ class AgentIntentOrchestrator:
         openai_api_key: str | None,
         anthropic_api_key: str | None,
     ) -> OrchestrationDecision:
+        # Con conocimiento cargado la ruta es RAG salvo saludo, y el generador ya responde saludos de forma natural:
+        # el clasificador LLM (una llamada extra por mensaje) solo se usa cuando su resultado cambia la ruta.
+        has_knowledge = has_uploaded_documents or has_index_artifact
         intent = self.classify_intent(
             message=message,
             generation_provider=generation_provider,
@@ -196,7 +199,7 @@ class AgentIntentOrchestrator:
             anthropic_model=anthropic_model,
             openai_api_key=openai_api_key,
             anthropic_api_key=anthropic_api_key,
-            llm_requested=llm_requested,
+            llm_requested=llm_requested and not has_knowledge,
             llm_available=llm_available,
         )
 

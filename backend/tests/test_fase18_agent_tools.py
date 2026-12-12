@@ -299,7 +299,8 @@ def test_free_slots_skip_busy_and_max_steps(env, monkeypatch) -> None:
     call = ("google_calendar_find_free_slots", {"time_min": "2026-11-25T09:00", "time_max": "2026-11-25T12:00", "duration_minutes": 60})
     llm = _llm(env, monkeypatch, [{"calls": [call]}] * 6 + [{"text": "Estos son los horarios."}])
     reply = _chat(env, "busca horarios")
-    assert len(llm.requests) == 5 and "tools" not in llm.requests[-1] and "tools" in llm.requests[3]
+    # Al llegar al tope las herramientas se siguen declarando (el historial tiene tool calls) pero se apagan con tool_choice.
+    assert len(llm.requests) == 5 and llm.requests[-1].get("tool_choice") == "none" and "tool_choice" not in llm.requests[3]
     assert reply["answer"] == "No pude completar la solicitud con las herramientas disponibles." or reply["answer"]
     tool_msg = [m for m in llm.requests[1]["messages"] if m["role"] == "tool"][0]["content"]
     slots = json.loads(tool_msg)["datos"]["slots"]
