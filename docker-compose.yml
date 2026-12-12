@@ -42,6 +42,8 @@ x-engine-env: &engine-env
   CHAT_AUTH_COMPAT_MODE: "false"
   # Alertas operativas (operations/alerts.py, corren en el worker). Sin webhook solo quedan en el log.
   ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+  # Con destino de respaldo configurado el worker avisa si pasan ALERT_BACKUP_MAX_AGE_HOURS sin respaldo exitoso.
+  ALERT_BACKUP_EXPECTED: ${BACKUP_S3_BUCKET:-}
   # Planes y cobro (billing/). Sin proveedores configurados solo queda "transferencia o factura".
   BILLING_DEFAULT_PLAN: ${BILLING_DEFAULT_PLAN:-interno}
   BILLING_CURRENCY_ROUTES: ${BILLING_CURRENCY_ROUTES:-}
@@ -183,6 +185,40 @@ services:
       timeout: 5s
       start_period: 60s
       retries: 3
+
+  # Respaldo diario cifrado fuera de la maquina (deploy/backup_offsite.py). Sin BACKUP_S3_BUCKET no hace nada.
+  # Probar ya: docker compose --env-file .env.docker run --rm backup python3 /backup/backup_offsite.py --once
+  backup:
+    build:
+      context: ./deploy
+      dockerfile: backup.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-agentes}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      PGHOST: postgres
+      DOC_STORAGE_BACKEND: ${DOC_STORAGE_BACKEND:-s3}
+      S3_BUCKET: ${S3_BUCKET:-agents-knowledge}
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-}
+      BACKUP_S3_BUCKET: ${BACKUP_S3_BUCKET:-}
+      BACKUP_S3_PREFIX: ${BACKUP_S3_PREFIX:-agentes-respaldos}
+      BACKUP_S3_ENDPOINT_URL: ${BACKUP_S3_ENDPOINT_URL:-}
+      BACKUP_S3_REGION: ${BACKUP_S3_REGION:-us-east-1}
+      BACKUP_S3_ACCESS_KEY_ID: ${BACKUP_S3_ACCESS_KEY_ID:-}
+      BACKUP_S3_SECRET_ACCESS_KEY: ${BACKUP_S3_SECRET_ACCESS_KEY:-}
+      BACKUP_S3_FORCE_PATH_STYLE: ${BACKUP_S3_FORCE_PATH_STYLE:-}
+      BACKUP_ENCRYPTION_PASSPHRASE: ${BACKUP_ENCRYPTION_PASSPHRASE:-}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-30}
+      BACKUP_HOUR_UTC: ${BACKUP_HOUR_UTC:-3}
+    volumes:
+      - enginedata:/enginedata:ro
 
   platform-api:
     build: ./platform-api

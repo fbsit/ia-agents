@@ -122,3 +122,20 @@ def test_budget_events_reach_the_webhook_once_per_agent() -> None:
     notifier.notify(rules)
     notifier.notify(evaluate(collect_signals(db, thresholds, now=now), thresholds))  # siguiente ciclo: no repite
     assert len([body for body in posted if "tope de gasto" in body["text"].lower()]) == 2
+
+
+def test_backup_alerts(monkeypatch) -> None:
+    db = _db()
+    now = time.time()
+    events = OpsEventStore(db, clock=lambda: now)
+    thresholds = Thresholds()
+    assert not any(rule.startswith("backup") for rule in evaluate(collect_signals(db, thresholds, now=now), thresholds))
+    monkeypatch.setenv("ALERT_BACKUP_EXPECTED", "mi-bucket-de-respaldo")
+    assert "backup_missing" in evaluate(collect_signals(db, thresholds, now=now), thresholds)  # nunca hubo respaldo
+    OpsEventStore(db, clock=lambda: now - 3600).record("backup_ok", "agentes-respaldos/x.tar.enc (1.0 MB)")
+    assert "backup_missing" not in evaluate(collect_signals(db, thresholds, now=now), thresholds)
+    later = now + 30 * 3600
+    rules = evaluate(collect_signals(db, thresholds, now=later), thresholds)
+    assert "backup_missing" in rules and "hace 31 h" in rules["backup_missing"]
+    events.record("backup_failed", "ClientError: AccessDenied")
+    assert "AccessDenied" in evaluate(collect_signals(db, thresholds, now=now), thresholds)["backup_failed"]

@@ -16,6 +16,29 @@ tokens restaurados quedan ilegibles y cada tenant tiene que reconectar sus cuent
 motor genera `connections.key` dentro del volumen y `backup.sh` avisa: conviene definirla en `.env.docker` antes del
 primer respaldo de producción (el valor actual se puede copiar desde `data/connections.key` del volumen).
 
+## Respaldo diario automático fuera de la máquina (recomendado)
+
+El servicio `backup` del compose (`deploy/backup_offsite.py`) respalda todo lo de la tabla de arriba cada día a
+`BACKUP_HOUR_UTC`, lo cifra con `BACKUP_ENCRYPTION_PASSPHRASE` (AES-256) y lo sube a un bucket **de otro proveedor o
+región** (`BACKUP_S3_*` en `.env.docker`; sirve AWS S3, Cloudflare R2, Backblaze B2, GCS). Borra los respaldos con más de
+`BACKUP_KEEP_DAYS` días. Cada corrida deja `backup_ok` o `backup_failed` en `ops_events`, y el worker avisa en
+`ALERT_WEBHOOK_URL` si falla o si pasan `ALERT_BACKUP_MAX_AGE_HOURS` (26) sin un respaldo exitoso.
+
+```bash
+docker compose --env-file .env.docker run --rm backup python3 /backup/backup_offsite.py --once   # probarlo ya
+```
+
+Restaurar uno de esos respaldos:
+
+```bash
+aws s3 cp s3://<bucket>/agentes-respaldos/<fecha>.tar.enc .          # o rclone / la consola del proveedor
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in <fecha>.tar.enc -out <fecha>.tar   # pide la passphrase
+tar xf <fecha>.tar -C backups/
+./deploy/restore.sh backups/<fecha>
+```
+
+La passphrase va al gestor de secretos, igual que `CONNECTIONS_ENCRYPTION_KEY`: sin ella el respaldo no sirve.
+
 ## Uso
 
 ```bash

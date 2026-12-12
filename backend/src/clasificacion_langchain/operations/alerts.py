@@ -9,6 +9,9 @@ Eventos (`ops_events`, sobre dbapi, compartidos entre motor y worker):
   escondidas (`agents/injection.py`).
 - `whatsapp_send_failed`: una respuesta de WhatsApp fallo definitivamente; y la tasa de entrega de la bandeja de
   salida (`whatsapp_outbox`) en ALERT_WHATSAPP_WINDOW_SECONDS (24 h) bajo ALERT_WHATSAPP_DELIVERY_MIN (0.99).
+- `backup_ok` / `backup_failed`: los escribe el servicio `backup` (deploy/backup_offsite.py). Un fallo avisa; con
+  ALERT_BACKUP_EXPECTED (el compose lo llena con BACKUP_S3_BUCKET) tambien avisa si pasan ALERT_BACKUP_MAX_AGE_HOURS
+  (26) sin un respaldo exitoso.
 - `budget_warning` / `budget_limit`: un agente llego al aviso o al tope de gasto del mes (`usage/budget.py`, una vez
   por estado y mes). Cada uno se publica una sola vez (la regla lleva el detalle, asi un agente no tapa a otro).
 
@@ -97,6 +100,11 @@ class OpsEventStore:
                 "SELECT detail FROM ops_events WHERE kind = ? AND created_at >= ? ORDER BY created_at LIMIT ?", (kind, since, limit)
             ).fetchall()
         return [str(row["detail"] or "") for row in rows]
+
+    def last_time(self, kind: str) -> float | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT MAX(created_at) AS last FROM ops_events WHERE kind = ?", (kind,)).fetchone()
+        return float(row["last"]) if row is not None and row["last"] is not None else None
 
     def purge(self, older_than: float) -> int:
         with self._connect() as conn:
@@ -205,6 +213,9 @@ def collect_signals(db_path: str | Path, thresholds: Thresholds, now: float | No
                                (now - thresholds.queue_stuck_after_seconds,)),
         "turns": _scalar(db_path, "SELECT COUNT(*) FROM chat_turn_telemetry WHERE created_at_ms >= ?", (since_ms,)),
         "turn_errors": _scalar(db_path, "SELECT COUNT(*) FROM chat_turn_telemetry WHERE created_at_ms >= ? AND error = 1", (since_ms,)),
+        "backup_failed": events.last_details("backup_failed", since),
+        "backup_last_ok": events.last_time("backup_ok"),
+        "now": now,
         "whatsapp_failed": events.count_since("whatsapp_send_failed", since),
         "whatsapp_delivery": _whatsapp_delivery(db_path, now),
         "prompt_injections": events.count_since("prompt_injection_suspected", since),
@@ -243,6 +254,15 @@ def evaluate(signals: dict[str, Any], thresholds: Thresholds) -> dict[str, str]:
         error_rate = signals["turn_errors"] / turns
         if error_rate > thresholds.chat_error_rate_max:
             alerts["chat_errors"] = f"El {error_rate:.0%} de los turnos de chat termino con error en {minutes} min"
+    if signals.get("backup_failed"):
+        alerts["backup_failed"] = "El respaldo diario fallo: " + signals["backup_failed"][0]
+    if os.getenv("ALERT_BACKUP_EXPECTED", "").strip():
+        max_age = _env_float("ALERT_BACKUP_MAX_AGE_HOURS", 26.0) * 3600
+        last_ok = signals.get("backup_last_ok")
+        if last_ok is None or float(signals.get("now") or time.time()) - last_ok > max_age:
+            alerts["backup_missing"] = ("No hay respaldo exitoso en las ultimas " f"{int(max_age // 3600)} h"
+                                        + ("" if last_ok is None else f" (el ultimo fue hace {int((float(signals.get('now') or time.time()) - last_ok) // 3600)} h)")
+                                        + ": revisa el servicio backup")
     if signals.get("whatsapp_failed", 0) > 0:
         alerts["whatsapp_failed"] = f"{signals['whatsapp_failed']} respuesta(s) de WhatsApp no se pudieron entregar en {minutes} min"
     delivery = signals.get("whatsapp_delivery") or {}
