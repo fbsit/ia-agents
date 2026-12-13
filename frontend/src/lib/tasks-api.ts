@@ -39,6 +39,9 @@ export type AgentTask = {
   plan_expires_at: number | null;
   started_at: number | null;
   finished_at: number | null;
+  /** local = Claude Code en el PC del dueno (su cuenta, sin API); api = clave del tenant (respaldo). */
+  executor: "local" | "api";
+  local_cost_usd: number;
 };
 
 export type TasksOverview = {
@@ -52,6 +55,7 @@ export type TasksOverview = {
     max_active: number;
     max_per_day: number;
   };
+  executor: { mode: "auto" | "local" | "api"; pc_ready: boolean };
   proposals_paused: boolean;
 };
 

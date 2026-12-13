@@ -227,7 +227,8 @@ class LibraryService:
 
     # ============================================================ aportes
     def submit(self, agent: Any, *, text: str, author: str, source: str, project: str | None = None,
-               rate_key: str | None = None, client: str | None = None, force_review: str | None = None) -> dict[str, Any]:
+               rate_key: str | None = None, client: str | None = None, force_review: str | None = None,
+               use_llm: bool = True) -> dict[str, Any]:
         """``client``: cliente o proyecto al que pertenece. Queda como etiqueta y solo se fusiona con entradas de ese cliente.
 
         ``force_review``: motivo para dejar el aporte siempre por revisar (borradores de tareas: nunca entran solos al RAG).
@@ -248,7 +249,8 @@ class LibraryService:
             published = [entry for entry in published if self.belongs_to(entry, client)]
         candidates = self._similar(clean, published, limit=4)
         findings = injection.scan(clean)
-        classification, used_llm = self._classify(agent, clean, project, candidates)
+        # use_llm=False: sin gasto de API (borradores hechos en el PC); clasifica por palabras clave y queda por revisar.
+        classification, used_llm = self._classify(agent, clean, project, candidates, use_llm=use_llm)
         if client and not any(_fold(tag) == _fold(client) for tag in classification["tags"]):
             classification["tags"] = [client, *classification["tags"]][:7]
 
@@ -538,9 +540,10 @@ class LibraryService:
             clean["body"] = str(edits["body"]).strip()[:MAX_TEXT]
         return clean
 
-    def _classify(self, agent: Any, text: str, project: str | None, candidates: list[dict[str, Any]]) -> tuple[dict[str, Any], bool]:
+    def _classify(self, agent: Any, text: str, project: str | None, candidates: list[dict[str, Any]],
+                  use_llm: bool = True) -> tuple[dict[str, Any], bool]:
         llm = None
-        if self.llm_factory is not None:
+        if self.llm_factory is not None and use_llm:
             try:
                 llm = self.llm_factory(agent)
             except Exception as exc:  # noqa: BLE001

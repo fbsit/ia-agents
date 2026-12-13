@@ -437,7 +437,8 @@ def build_task_service(container: RuntimeContainer) -> Any:
 
     agent_service = container.agent_service
     store = TaskStore(sqlite_db_path())
-    service = TaskService(store, agent_service, routines=container.routine_service, library=container.library_service)
+    service = TaskService(store, agent_service, routines=container.routine_service, library=container.library_service,
+                          local=container.local_tool_service)
     if container.background_jobs is not None:
         service.use_jobs(container.background_jobs)
     if agent_service.tool_agent is not None:

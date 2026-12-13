@@ -207,6 +207,15 @@ export default function AgentTasksPage() {
                         También se lo puedes pedir por voz si el agente programa rutinas por conversación. Hasta {data?.limits.max_active ?? "—"} en
                         curso y {data?.limits.max_per_day ?? "—"} por día; cada ejecución corta a los {data?.limits.timeout_minutes ?? "—"} minutos.
                       </p>
+                      <p className="bib-sub">
+                        {data?.executor.mode === "api"
+                          ? "Las tareas se hacen con la API del tenant."
+                          : data?.executor.pc_ready
+                            ? "Tu PC está en línea: Jarvis las hace con Claude Code en tu PC (tu cuenta, sin gasto de API)."
+                            : data?.executor.mode === "local"
+                              ? "Las tareas esperan a tu PC: abre Jarvis en el escritorio."
+                              : "Tu PC no está en línea: Jarvis las hará con la API hasta que abras Jarvis en el escritorio."}
+                      </p>
                     </div>
                   </header>
                   <input
@@ -278,10 +287,14 @@ export default function AgentTasksPage() {
                           <p className="bib-summary">{task.request}</p>
                           {task.plan && (task.status === "esperando_aprobacion" || expanded) ? <p className="bib-body">{task.plan}</p> : null}
                           <p className="bib-meta">
-                            {when(task.created_at)} · {usd(task.total_spent_usd)} de {task.budget_usd.toFixed(2)} USD · {task.steps_used}/{task.max_steps} pasos
+                            {when(task.created_at)} ·{" "}
+                            {task.executor === "local"
+                              ? "en tu PC con Claude Code, sin gasto de API"
+                              : `${usd(task.total_spent_usd)} de ${task.budget_usd.toFixed(2)} USD`}{" "}
+                            · {task.steps_used}/{task.max_steps} pasos
                             {task.stop_label ? ` · ${task.stop_label}` : ""}
                             {task.status === "esperando_aprobacion" ? ` · vence ${when(task.plan_expires_at)}` : ""}
-                            {task.detail && ["fallida", "vencida"].includes(task.status) ? ` · ${task.detail}` : ""}
+                            {task.detail && ["fallida", "vencida", "terminada", "incompleta", "propuso"].includes(task.status) ? ` · ${task.detail}` : ""}
                           </p>
                           {task.status === "propuso" ? (
                             <p className="bib-meta">Dejó una propuesta en la bandeja de Agente → Rutinas; no se ejecuta sin tu aprobación.</p>

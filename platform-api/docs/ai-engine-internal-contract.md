@@ -366,5 +366,9 @@ Mapped by `AiEngineProperties`.
 | POST | `/internal/ai/agents/{id}/tasks/{task_id}/approve` | `{budget_usd?, max_steps?}` (aprueba el plan y la encola; solo desde `esperando_aprobacion`) |
 | POST | `/internal/ai/agents/{id}/tasks/{task_id}/reject` | — |
 | POST | `/internal/ai/agents/{id}/tasks/{task_id}/cancel` | — (solo antes de que empiece a ejecutarse) |
+| POST | `/internal/ai/agents/{id}/tasks/local/claim` | `{runner_id}` → `{task: {task_id, phase: plan\|run, prompt, mcp: {url, token}, limits} \| null}` (runner de Jarvis con Claude Code) |
+| POST | `/internal/ai/agents/{id}/tasks/{task_id}/local/plan` | `{runner_id, plan, cost_usd?}` |
+| POST | `/internal/ai/agents/{id}/tasks/{task_id}/local/result` | `{runner_id, ok, result, cost_usd?, detail?}` (el motor valida y guarda el borrador) |
+| POST | `/public/tasks/mcp` | JSON-RPC MCP con `Authorization: Bearer tsk_mcp_...` (no pasa por Spring; el runner lo llama directo) |
 
 Estados: `planificando` → `esperando_aprobacion` (vence a las 24 h) → `en_cola` → `ejecutando` → `terminada` | `incompleta` (llego a un tope) | `propuso` (dejo una propuesta en la bandeja) | `fallida`; ademas `rechazada`, `cancelada`, `vencida`. Spring las proxea en `AgentTasksController` y audita encargar, aprobar, rechazar y cancelar.

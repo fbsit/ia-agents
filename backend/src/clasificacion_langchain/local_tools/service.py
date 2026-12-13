@@ -55,7 +55,9 @@ class LocalToolService:
         if not runner_id:
             raise LocalToolError("runner_id invalido")
         folders = [str(item).strip().lower() for item in (capabilities.get("folders") or []) if _ALIAS.match(str(item).strip().lower())]
-        clean = {"web": bool(capabilities.get("web")), "browser": bool(capabilities.get("browser")), "folders": sorted(set(folders))[:20]}
+        clean = {"web": bool(capabilities.get("web")), "browser": bool(capabilities.get("browser")), "folders": sorted(set(folders))[:20],
+                 # Claude Code con la cuenta del dueno: las tareas largas lo prefieren a la API (mas barato).
+                 "claude_code": bool(capabilities.get("claude_code"))}
         self.store.heartbeat(agent.company_id, agent.agent_id, runner_id, str(label or runner_id)[:80], clean)
         return {"ok": True, "capabilities": clean}
 
@@ -72,7 +74,7 @@ class LocalToolService:
 
     def capabilities(self, agent: Any) -> dict[str, Any]:
         now = self.clock()
-        merged = {"web": False, "browser": False, "folders": set(), "online": False}
+        merged = {"web": False, "browser": False, "folders": set(), "online": False, "claude_code": False}
         for runner in self.store.runners(agent.company_id, agent.agent_id):
             if now - runner["last_seen"] > RUNNER_ONLINE_SECONDS:
                 continue
@@ -80,6 +82,7 @@ class LocalToolService:
             merged["online"] = True
             merged["web"] = merged["web"] or bool(caps.get("web"))
             merged["browser"] = merged["browser"] or bool(caps.get("browser"))
+            merged["claude_code"] = merged["claude_code"] or bool(caps.get("claude_code"))
             merged["folders"] |= set(caps.get("folders") or [])
         merged["folders"] = sorted(merged["folders"])
         return merged

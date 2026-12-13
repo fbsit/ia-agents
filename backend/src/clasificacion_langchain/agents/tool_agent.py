@@ -845,7 +845,7 @@ class ToolAgent:
         return f"Rechazado por limite: {reason}. Informa al usuario; no reintentes."
 
     def _execute(self, agent: Any, tool: AgentTool, args: dict[str, Any], session_id: str, executed: list[dict[str, Any]],
-                 displays: list[dict[str, Any]] | None = None, tools: list[AgentTool] | None = None) -> str:
+                 displays: list[dict[str, Any]] | None = None, tools: list[AgentTool] | None = None, raw: bool = False) -> str:
         refusal = self._limit_refusal(agent, tool, args, session_id)
         if refusal:
             return self._refuse(agent, tool, session_id, refusal, executed)
@@ -935,7 +935,8 @@ class ToolAgent:
             shown_now = len(block.get("items") or []) if block else int(output.get("count") or 0)
             base = {k: v for k, v in args.items() if k != "page_token"}
             self.usage.save_cursor(agent.agent_id, session_id, tool.key or tool.name, base, output.get("next_page_token"), offset + shown_now)
-        if block is None or mode == "free":
+        if block is None or mode == "free" or raw:
+            # raw: quien llama no tiene pantalla (Claude Code por MCP en una tarea): recibe los datos, no tarjetas.
             return _truncate(_with_totals(output))
         if mode == "template":
             text = render_template(block, tool.output.get("template"), int(tool.output.get("max_items") or 5))
@@ -952,6 +953,35 @@ class ToolAgent:
         shown = len(block.get("items") or []) if isinstance(block.get("items"), list) else 1
         return _truncate({"mostrado_al_usuario": f"Se mostraron {shown} tarjeta(s) con estos datos. No repitas su contenido; agrega solo un comentario breve.",
                           "datos": output})
+
+    # ------------------------------------------------------- llamadas externas
+    def call_for_task(self, *, agent: Any, channel: str, name: str, args: Any, session_id: str,
+                      taint: injection.TaintTracker) -> dict[str, Any]:
+        """Una herramienta pedida por Claude Code en el PC durante una tarea (por MCP), con las mismas guardas del chat.
+
+        Solo las herramientas del canal de la tarea (``task`` / ``task_read``). Una lectura se ejecuta y vuelve marcada como
+        datos; una escritura nunca se ejecuta: queda como accion pendiente deterministica (se aprueba con boton en la bandeja,
+        sin volver a llamar a un LLM). Devuelve ``{"content", "is_error"}`` o ``{"pending": accion}``."""
+        tools = self.tools_for(agent, channel)
+        tool = next((item for item in tools if item.name == name), None)
+        if tool is None:
+            return {"content": f"La herramienta {name} no esta disponible en esta tarea.", "is_error": True}
+        try:
+            clean = validate_args(tool.params, args if isinstance(args, dict) else {})
+        except ToolArgsError as exc:
+            return {"content": f"Argumentos invalidos: {exc}", "is_error": True}
+        executed: list[dict[str, Any]] = []
+        if tool.side_effect == "write":
+            refusal = self._limit_refusal(agent, tool, clean, session_id)
+            if refusal:
+                return {"content": self._refuse(agent, tool, session_id, refusal, executed), "is_error": True}
+            action = self._create_pending(agent, session_id, tool, clean, f"mcp_{uuid.uuid4().hex[:12]}", [], [], 0, executed,
+                                          taint=taint)
+            action["deterministic"] = True  # al aprobarla solo se ejecuta la herramienta: no hay conversacion que seguir
+            self.pending.put(action)
+            return {"pending": self.public_action(action)}
+        content = self._guard_output(agent, session_id, tool, self._execute(agent, tool, clean, session_id, executed, None, tools, raw=True), taint)
+        return {"content": content, "is_error": bool(executed and executed[-1].get("status") in {"error", "limited"})}
 
     # ------------------------------------------------------------- pending
     def _create_pending(self, agent: Any, session_id: str, tool: AgentTool, args: dict[str, Any], call_id: str,
