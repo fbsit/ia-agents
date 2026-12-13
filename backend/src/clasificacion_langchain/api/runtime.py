@@ -76,6 +76,7 @@ class RuntimeContainer:
     # Biblioteca de conocimiento (library/): aportes de developers por MCP.
     library_service: Any = None
     routine_service: Any = None
+    local_tool_service: Any = None
     # Tope de gasto mensual por agente (usage/budget.py).
     budget_service: Any = None
     # Planes, cobro y limites por empresa (billing/).
@@ -231,6 +232,19 @@ def build_runtime() -> RuntimeContainer:
         import logging
 
         logging.getLogger(__name__).warning("library_disabled detail=%s", exc)
+    try:
+        from clasificacion_langchain.local_tools import LocalToolService, LocalToolStore
+
+        local_store = LocalToolStore(sqlite_db_path())
+        container.local_tool_service = LocalToolService(local_store)
+        if container.agent_service.tool_agent is not None:
+            container.agent_service.tool_agent.local = container.local_tool_service
+        container.agent_service.agent_deleted_hooks = (*container.agent_service.agent_deleted_hooks,
+                                                       lambda agent: local_store.delete_agent(agent.agent_id))
+    except Exception as exc:  # noqa: BLE001 - sin herramientas locales el chat sigue igual
+        import logging
+
+        logging.getLogger(__name__).warning("local_tools_disabled detail=%s", exc)
     try:
         container.routine_service = build_routine_service(container)
     except Exception as exc:  # noqa: BLE001 - sin rutinas el chat sigue igual

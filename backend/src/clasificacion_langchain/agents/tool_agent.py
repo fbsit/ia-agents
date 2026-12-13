@@ -606,6 +606,8 @@ class ToolAgent:
         self.library = None
         # Rutinas programadas (RoutineAgentTools); las inyecta el runtime.
         self.routines = None
+        # Herramientas locales del PC del dueno (LocalToolService): web, paginas y archivos; las inyecta el runtime.
+        self.local = None
         # Bandeja de aprobaciones: recibe cada accion pendiente que solo se confirma con boton (la inyecta el runtime).
         self.on_pending: Callable[[dict[str, Any]], Any] | None = None
 
@@ -627,6 +629,7 @@ class ToolAgent:
         tools = tools + self.skill_tools(agent, {tool.name for tool in tools})
         tools = tools + self.library_tools(agent, channel, {tool.name for tool in tools})
         tools = tools + self.routine_tools(agent, channel, {tool.name for tool in tools})
+        tools = tools + self.local_tools(agent, channel, {tool.name for tool in tools})
         tools = tools + self.coding_tools(agent, channel, {tool.name for tool in tools})
         tools = [tool for tool in tools if risk.tier(tool) != risk.NUNCA]  # lista dura: ni se ofrecen
         if channel == SCHEDULE_CHANNEL:
@@ -636,6 +639,19 @@ class ToolAgent:
             # Puede proponer escrituras (quedan pendientes en la bandeja), salvo las que una rutina nunca propone.
             tools = [tool for tool in tools if tool.side_effect == "read" or risk.allowed_in_routine(tool)]
         return tools
+
+    def local_tools(self, agent: Any, channel: str | None, taken: set[str] | None = None) -> list[AgentTool]:
+        """Manos en el PC del dueno (etapa 3): solo con un runner en linea y solo en sus canales y rutinas."""
+        if self.local is None:
+            return []
+        try:
+            defs = self.local.tool_defs(agent, channel)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("local_tools_failed agent_id=%s detail=%s", agent.agent_id, exc)
+            return []
+        return [AgentTool(name=item["name"], kind="local", label=item["label"], description=item["description"],
+                          side_effect=item["side_effect"], params=item["params"], key=item["key"])
+                for item in defs if item["name"] not in (taken or set())]
 
     def routine_tools(self, agent: Any, channel: str | None, taken: set[str] | None = None) -> list[AgentTool]:
         """Programar y consultar rutinas: solo en canales del dueno (voice/internal; channel=None = confirmacion)."""
@@ -833,6 +849,11 @@ class ToolAgent:
         elif tool.kind == "coding":
             try:
                 result = self.coding.execute_tool(agent, tool.key, args, session_id) if self.coding is not None else {"ok": False, "error": "Tareas de codigo no disponibles"}
+            except Exception as exc:  # noqa: BLE001
+                result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        elif tool.kind == "local":
+            try:
+                result = self.local.execute_tool(agent, tool.key, args, session_id) if self.local is not None else {"ok": False, "error": "Herramientas locales no disponibles"}
             except Exception as exc:  # noqa: BLE001
                 result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
         elif tool.kind == "routines":

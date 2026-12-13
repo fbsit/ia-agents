@@ -1,0 +1,189 @@
+"""Etapa 3: herramientas locales tipadas (motor + guardas del PC): canales, cola, rutas, archivos sensibles y SSRF."""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
+CLIENT = ROOT.parent / "clients" / "jarvis_local"
+for path in (SRC, CLIENT):
+    if str(path) not in sys.path:
+        sys.path.insert(0, str(path))
+
+import pytest  # noqa: E402
+
+import local_tools as pc  # noqa: E402  (lo que corre en el PC)
+from clasificacion_langchain.local_tools import LocalToolService, LocalToolStore  # noqa: E402
+
+
+@dataclass
+class Agent:
+    agent_id: str = "jarvis"
+    company_id: str = "jarvis-personal"
+
+
+def service() -> LocalToolService:
+    return LocalToolService(LocalToolStore(Path(tempfile.mkdtemp()) / "local.db"))
+
+
+# ------------------------------------------------------------------ motor
+
+
+def test_tools_only_with_an_online_runner_and_only_in_owner_channels() -> None:
+    svc, agent = service(), Agent()
+    assert svc.tool_defs(agent, "voice") == []  # sin runner en linea no hay manos
+    svc.heartbeat(agent, "pc-felipe", "PC", {"web": True, "browser": True, "folders": ["documentos", "../malo", "Descargas"]})
+    names = {item["name"] for item in svc.tool_defs(agent, "voice")}
+    assert names == {"buscar_en_web", "leer_pagina_web", "listar_archivos", "leer_archivo"}
+    assert svc.capabilities(agent)["folders"] == ["descargas", "documentos"]  # alias saneados, sin rutas
+    assert {item["side_effect"] for item in svc.tool_defs(agent, "voice")} == {"read"}
+    for channel in ("whatsapp", "widget_public", "api", "mcp"):
+        assert svc.tool_defs(agent, channel) == []
+    assert svc.tool_defs(agent, "schedule")  # una rutina puede leer la web o una carpeta
+    svc.clock = lambda: 10**12  # el latido quedo viejo
+    assert svc.tool_defs(agent, "voice") == []
+
+
+def test_engine_validates_arguments_before_anything_reaches_the_pc() -> None:
+    svc, agent = service(), Agent()
+    svc.heartbeat(agent, "pc", "PC", {"web": True, "folders": ["documentos"]})
+    bad = [("local.read_file", {"carpeta": "documentos", "ruta": "../secreto.txt"}),
+           ("local.read_file", {"carpeta": "documentos", "ruta": "C:/Windows/win.ini"}),
+           ("local.read_file", {"carpeta": "documentos", "ruta": "/etc/passwd"}),
+           ("local.read_file", {"carpeta": "sistema", "ruta": "a.txt"}),
+           ("local.web_page", {"url": "file:///C:/Windows/win.ini"}),
+           ("local.web_page", {"url": "javascript:alert(1)"})]
+    for tool, args in bad:
+        result = svc.execute_tool(agent, tool, args, "s1")
+        assert result["ok"] is False, (tool, args)
+    assert svc.store.claim(agent.company_id, agent.agent_id, "pc", 0) is None  # no se encolo nada
+
+
+def test_job_round_trip_with_a_runner_thread_and_single_claim() -> None:
+    svc, agent = service(), Agent()
+    svc.heartbeat(agent, "pc", "PC", {"web": True, "folders": []})
+    claims: list[Any] = []
+
+    def runner() -> None:
+        import time
+        for _ in range(50):
+            job = svc.claim(agent, "pc")
+            if job:
+                claims.append(job)
+                assert svc.claim(agent, "otro-pc") is None  # nadie mas toma el mismo trabajo
+                svc.complete(agent, job["job_id"], "pc", True, {"resultados": [{"titulo": "Cuprum"}]}, None)
+                return
+            time.sleep(0.05)
+
+    thread = threading.Thread(target=runner)
+    thread.start()
+    result = svc.execute_tool(agent, "local.web_search", {"consulta": "AFP Cuprum comisiones"}, "s1")
+    thread.join()
+    assert result["ok"] and result["output"]["resultados"][0]["titulo"] == "Cuprum"
+    assert claims[0]["args"] == {"consulta": "AFP Cuprum comisiones", "cantidad": 5}
+
+
+def test_timeout_and_offline() -> None:
+    svc, agent = service(), Agent()
+    assert "desconectado" in svc.execute_tool(agent, "local.web_search", {"consulta": "hola"}, "s1")["error"]
+    svc.heartbeat(agent, "pc", "PC", {"web": True})
+    ticks = iter(range(0, 10_000, 30))
+    svc.clock = lambda: float(next(ticks))
+    svc.sleep = lambda seconds: None
+    svc.store.clock = svc.clock
+    svc.heartbeat(agent, "pc", "PC", {"web": True})
+    result = svc.execute_tool(agent, "local.web_search", {"consulta": "hola"}, "s1")
+    assert result["ok"] is False and "no respondio" in result["error"]
+
+
+# ------------------------------------------------------------------ guardas del PC
+
+
+@pytest.fixture()
+def folder(tmp_path: Path) -> Path:
+    root = tmp_path / "documentos"
+    (root / "notas").mkdir(parents=True)
+    (root / "notas" / "cuprum.md").write_text("Reunion con Cuprum el lunes", encoding="utf-8")
+    (root / ".env").write_text("OPENAI_API_KEY=sk-123", encoding="utf-8")
+    (root / "clave.pem").write_text("-----BEGIN-----", encoding="utf-8")
+    (root / ".ssh").mkdir()
+    (root / ".ssh" / "config").write_text("Host x", encoding="utf-8")
+    (root / "foto.png").write_bytes(b"\x89PNG\x00\x00binario")
+    (tmp_path / "fuera.txt").write_text("no deberias leer esto", encoding="utf-8")
+    return root
+
+
+def test_reads_inside_the_folder_and_hides_sensitive_files(folder: Path) -> None:
+    assert pc.read_file(str(folder), "notas/cuprum.md")["texto"] == "Reunion con Cuprum el lunes"
+    listed = {entry["nombre"] for entry in pc.list_files(str(folder))["entradas"]}
+    assert listed == {"notas", "foto.png"}  # sin .env, .ssh ni la clave
+    for name in (".env", "clave.pem", ".ssh/config"):
+        with pytest.raises(pc.LocalToolRefused):
+            pc.read_file(str(folder), name)
+    with pytest.raises(pc.LocalToolRefused, match="binario"):
+        pc.read_file(str(folder), "foto.png")
+
+
+@pytest.mark.parametrize("attempt", ["../fuera.txt", "notas/../../fuera.txt", "..\\fuera.txt", "C:/Windows/win.ini",
+                                     "/etc/passwd", "\\\\servidor\\compartido\\a.txt"])
+def test_paths_cannot_escape_the_folder(folder: Path, attempt: str) -> None:
+    with pytest.raises(pc.LocalToolRefused):
+        pc.read_file(str(folder), attempt)
+
+
+def test_links_pointing_outside_are_refused(folder: Path) -> None:
+    link = folder / "atajo"
+    try:
+        os.symlink(folder.parent, link, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("Este sistema no permite crear enlaces simbolicos sin privilegios")
+    with pytest.raises(pc.LocalToolRefused, match="fuera"):
+        pc.read_file(str(folder), "atajo/fuera.txt")
+    assert "atajo" not in {entry["nombre"] for entry in pc.list_files(str(folder))["entradas"]}
+
+
+def test_web_never_reaches_internal_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
+    for url in ("http://localhost:8080/api/health", "http://127.0.0.1:8081/", "http://169.254.169.254/latest/meta-data/",
+                "http://192.168.1.1/", "http://10.0.0.5/", "http://[::1]/", "ftp://example.com/", "https://usuario:clave@example.com/"):
+        with pytest.raises(pc.LocalToolRefused):
+            pc.check_url(url)
+
+    # Un sitio publico que redirige a una direccion interna tambien se corta.
+    class Response:
+        def __init__(self, status: int, location: str = "") -> None:
+            self.status_code, self.headers, self.is_redirect = status, {"Location": location, "Content-Type": "text/html"}, status in {301, 302}
+            self.encoding = "utf-8"
+
+        def close(self) -> None:
+            pass
+
+        def iter_content(self, size: int) -> list[bytes]:
+            return [b"<html><body><p>hola</p></body></html>"]
+
+    class Session:
+        def get(self, url: str, **kwargs: Any) -> Response:
+            return Response(302, "http://127.0.0.1:8081/agents")
+
+    import requests
+
+    monkeypatch.setattr(requests, "Session", Session)
+    monkeypatch.setattr(pc, "is_public_host", lambda host: host not in {"127.0.0.1", "localhost"})
+    with pytest.raises(pc.LocalToolRefused, match="interna"):
+        pc.fetch_page("https://sitio-publico.example/")
+
+
+def test_dispatch_respects_config(folder: Path) -> None:
+    config = {"carpetas": {"documentos": str(folder)}, "web": False, "navegador": False}
+    assert pc.execute(config, "local.read_file", {"carpeta": "documentos", "ruta": "notas/cuprum.md"})["tamano"] > 0
+    with pytest.raises(pc.LocalToolRefused, match="web"):
+        pc.execute(config, "local.web_search", {"consulta": "hola"})
+    with pytest.raises(pc.LocalToolRefused, match="Carpeta"):
+        pc.execute(config, "local.read_file", {"carpeta": "sistema", "ruta": "a.txt"})
+    assert pc.capabilities(config) == {"web": False, "browser": False, "folders": ["documentos"]}
