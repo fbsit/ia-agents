@@ -47,6 +47,7 @@ logger = logging.getLogger(__name__)
 MAX_TOOL_STEPS = 4
 PENDING_TTL_SECONDS = 600
 TOOL_RESULT_MAX_CHARS = 4000
+MCP_CHANNEL = "mcp"  # canal de las preguntas que llegan por el MCP de la biblioteca
 # Fase 26: tambien variantes habladas ("si, dale", "hazlo", "si por favor") que llegan por voz.
 CONFIRM_WORDS = re.compile(
     r"^\s*(s[ií](,?\s*(confirmo|dale|hazlo|por favor|adelante|claro))?|confirmo|confirmar|confirma|confirmado|dale|hazlo|ok|okay|de acuerdo|adelante|procede)[\s.!]*$",
@@ -605,6 +606,10 @@ class ToolAgent:
         return f"{company_id}:{agent_id}:{session_id}"
 
     def tools_for(self, agent: Any, channel: str | None = None) -> list[AgentTool]:
+        if channel == MCP_CHANNEL:
+            # Preguntas de developers por el MCP de la biblioteca: solo consultar conocimiento. Nunca conectores
+            # (correo, calendario...), memoria del dueno, codigo en su PC ni escrituras.
+            return [tool for tool in self.library_tools(agent, channel) if tool.side_effect == "read"]
         try:
             tools = self.toolkit.resolve(agent)
         except Exception as exc:  # noqa: BLE001 - sin herramientas el chat sigue como siempre

@@ -456,3 +456,34 @@ def test_standards_by_project_plus_general_ones_through_mcp() -> None:
     empty = server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                            "params": {"name": "ver_estandares", "arguments": {"proyecto": "jarvis-voice"}}}, token)
     assert "Idioma y logs" in empty["result"]["content"][0]["text"]
+
+
+def test_mcp_channel_only_offers_library_reads_never_connectors_memory_or_code() -> None:
+    from clasificacion_langchain.agents.tool_agent import AgentTool, ToolAgent
+    from clasificacion_langchain.coding.service import ALLOWED_CHANNELS
+    from clasificacion_langchain.library.agent_tools import LibraryAgentTools
+
+    tools, service, agent = build_tools()
+
+    class Toolkit:
+        def resolve(self, agent_: Any) -> list[AgentTool]:
+            return [AgentTool(name="leer_correos", kind="action", label="Leer correos", description="Gmail", side_effect="read",
+                              params=[], key="gmail.search")]
+
+        def config(self, agent_: Any) -> dict[str, Any]:
+            return {}
+
+    class Memory:
+        def tool_defs(self, agent_: Any, force: bool = False) -> list[dict[str, Any]]:
+            return [{"name": "buscar_recuerdos", "label": "Recuerdos", "description": "memoria", "side_effect": "read",
+                     "params": [], "key": "memory.search"}]
+
+    tool_agent = ToolAgent(Toolkit(), pending=None)  # type: ignore[arg-type]
+    tool_agent.memory = Memory()
+    tool_agent.library = LibraryAgentTools(service)
+
+    assert {tool.name for tool in tool_agent.tools_for(agent, "mcp")} == {"buscar_en_biblioteca", "leer_entrada_biblioteca"}
+    voice = {tool.name for tool in tool_agent.tools_for(agent, "voice")}
+    assert {"leer_correos", "buscar_recuerdos", "guardar_en_biblioteca"} <= voice
+    # El codigo en el PC del dueno solo se ofrece en sus canales.
+    assert "api" not in ALLOWED_CHANNELS and "mcp" not in ALLOWED_CHANNELS

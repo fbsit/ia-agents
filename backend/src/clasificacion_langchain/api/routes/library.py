@@ -171,8 +171,9 @@ async def library_mcp(request: Request) -> Response:
     agent_service = runtime.agent_service
 
     def ask(agent: Any, question: str, session_id: str) -> dict[str, Any]:
-        # El chat normal del agente (canal api): RAG, herramientas de lectura, limites de plan y gasto, auditoria.
-        answer = agent_service.chat(agent, question, agent.company_id, session_id=session_id, channel="api", origin="library_mcp")
+        # El chat normal del agente en el canal "mcp": RAG y solo las herramientas de lectura de la biblioteca (sin
+        # conectores, memoria del dueno ni codigo), con limites de plan y gasto y auditoria.
+        answer = agent_service.chat(agent, question, agent.company_id, session_id=session_id, channel="mcp", origin="library_mcp")
         return {"answer": answer.answer, "sources": list(answer.sources or [])}
 
     server = LibraryMcpServer(service, agent_service.repository.get_agent, ask=ask)
