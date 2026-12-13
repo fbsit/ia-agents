@@ -223,7 +223,7 @@ def test_tokens_and_mcp_protocol() -> None:
     assert init["result"]["protocolVersion"] == "2025-06-18" and "tools" in init["result"]["capabilities"]
     assert server.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}, token) is None
     names = [tool["name"] for tool in server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, token)["result"]["tools"]]
-    assert names == ["subir_conocimiento", "buscar_conocimiento", "leer_entrada", "ver_catalogo"]
+    assert names == ["subir_conocimiento", "buscar_conocimiento", "leer_entrada", "ver_estandares", "ver_catalogo"]
 
     call = server.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                           "params": {"name": "subir_conocimiento", "arguments": {"texto": PROCESS_TEXT, "cliente": "Cuprum"}}}, token)
@@ -423,3 +423,36 @@ def test_mcp_ask_routes_the_question_to_the_agent_with_titles_as_sources() -> No
     # Sin funcion de preguntar (motor sin chat) la herramienta no se ofrece.
     plain = LibraryMcpServer(service, lambda agent_id: agent)
     assert "preguntar" not in [tool["name"] for tool in plain.tools()]
+
+
+def test_standards_by_project_plus_general_ones_through_mcp() -> None:
+    llm = FakeLlm()
+    service, _, _, agent = build(llm)
+    texts = {
+        "repo": "Estandar del repo agentes: los routers solo validan y llaman a un servicio; la logica va en agents/*.",
+        "general": "Estandar general: todo texto de cara al usuario va en espanol y los logs son event_name key=value.",
+        "otro": "Estandar de ClubHx: los componentes del frontend usan PrimeReact y nunca llaman al backend directo.",
+    }
+    llm.responses += [
+        classification(kind="estandar", title="Routers delgados", system="Plataforma de agentes", tags=["clasificacion-langchain-demo"]),
+        classification(kind="estandar", title="Idioma y logs", system="", tags=["general", "logs"]),
+        classification(kind="estandar", title="Frontend ClubHx", system="Frontend", tags=["ClubHx"]),
+    ]
+    for text in texts.values():
+        assert service.submit(agent, text=text, author="ana", source="mcp")["action"] == "publicada"
+    llm.responses.append(classification(kind="proceso", title="Proceso del repo", tags=["clasificacion-langchain-demo"]))
+    service.submit(agent, text=PROCESS_TEXT, author="ana", source="mcp")
+
+    titles = {item["title"] for item in service.standards(agent, ["clasificacion-langchain-demo", ""])}
+    assert titles == {"Routers delgados", "Idioma y logs"}
+    assert {item["title"] for item in service.standards(agent, ["frontend-clubhx", "ClubHx"])} == {"Frontend ClubHx", "Idioma y logs"}
+
+    token = service.store.resolve_token(service.create_token(agent, "Claude Code", None)["token"])
+    server = LibraryMcpServer(service, lambda agent_id: agent)
+    result = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                            "params": {"name": "ver_estandares", "arguments": {"proyecto": "clasificacion-langchain-demo"}}}, token)
+    payload = json.loads(result["result"]["content"][0]["text"])
+    assert {item["title"] for item in payload["estandares"]} == titles and "logica va en agents" in json.dumps(payload)
+    empty = server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                           "params": {"name": "ver_estandares", "arguments": {"proyecto": "jarvis-voice"}}}, token)
+    assert "Idioma y logs" in empty["result"]["content"][0]["text"]
