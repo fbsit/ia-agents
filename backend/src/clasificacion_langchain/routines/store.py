@@ -75,10 +75,39 @@ class RoutineStore:
                 );
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS agent_proposals (
+                    action_id TEXT PRIMARY KEY,
+                    company_id TEXT NOT NULL,
+                    agent_id TEXT NOT NULL,
+                    session_id TEXT NOT NULL,
+                    origin TEXT NOT NULL,
+                    routine_id TEXT,
+                    tool TEXT NOT NULL,
+                    tool_label TEXT,
+                    preview TEXT NOT NULL,
+                    risk_json TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    result TEXT,
+                    decided_by TEXT,
+                    created_at REAL NOT NULL,
+                    expires_at REAL NOT NULL,
+                    decided_at REAL
+                )
+                """
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_proposals_agent ON agent_proposals (company_id, agent_id, status, created_at)")
             columns = {row["name"] for row in conn.execute("PRAGMA table_info(agent_routine_settings)").fetchall()}
-            if "owner_user_id" not in columns:
-                # Dueno de las rutinas que el agente crea por conversacion: su memoria es la que leen las corridas.
-                conn.execute("ALTER TABLE agent_routine_settings ADD COLUMN owner_user_id TEXT")
+            for column, ddl in (("owner_user_id", "TEXT"), ("proposals_paused", "INTEGER NOT NULL DEFAULT 0"), ("paused_reason", "TEXT"),
+                                ("consecutive_rejections", "INTEGER NOT NULL DEFAULT 0")):
+                if column not in columns:
+                    # owner_user_id: dueno de las rutinas creadas por conversacion (su memoria es la que leen las corridas).
+                    # proposals_*: disyuntor de propuestas automaticas.
+                    conn.execute(f"ALTER TABLE agent_routine_settings ADD COLUMN {column} {ddl}")
+            routine_columns = {row["name"] for row in conn.execute("PRAGMA table_info(agent_routines)").fetchall()}
+            if "can_propose" not in routine_columns:
+                conn.execute("ALTER TABLE agent_routines ADD COLUMN can_propose INTEGER NOT NULL DEFAULT 0")
 
     def _connect(self) -> sqlite3.Connection:
         conn = dbapi.connect(self.db_path, timeout=10)
@@ -86,24 +115,83 @@ class RoutineStore:
         return conn
 
     # ------------------------------------------------------------ ajustes
-    def agent_tools(self, company_id: str, agent_id: str) -> bool:
-        """El agente puede programar y consultar rutinas por conversacion (opt-in por agente)."""
+    def settings(self, company_id: str, agent_id: str) -> dict[str, Any]:
         with self._connect() as conn:
-            row = conn.execute("SELECT agent_tools FROM agent_routine_settings WHERE agent_id = ? AND company_id = ?",
-                               (agent_id, company_id)).fetchone()
-        return bool(row and row["agent_tools"])
+            row = conn.execute("SELECT * FROM agent_routine_settings WHERE agent_id = ? AND company_id = ?", (agent_id, company_id)).fetchone()
+        data = dict(row) if row else {}
+        return {"agent_tools": bool(data.get("agent_tools")), "owner_user_id": data.get("owner_user_id") or None,
+                "proposals_paused": bool(data.get("proposals_paused")), "paused_reason": data.get("paused_reason") or None,
+                "consecutive_rejections": int(data.get("consecutive_rejections") or 0)}
 
-    def set_agent_tools(self, company_id: str, agent_id: str, enabled: bool, owner_user_id: str | None = None) -> None:
+    def _save_settings(self, company_id: str, agent_id: str, values: dict[str, Any]) -> None:
+        current = {**self.settings(company_id, agent_id), **values}
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM agent_routine_settings WHERE agent_id = ?", (agent_id,))
-            conn.execute("INSERT INTO agent_routine_settings (agent_id, company_id, agent_tools, owner_user_id, updated_at) "
-                         "VALUES (?, ?, ?, ?, ?)", (agent_id, company_id, 1 if enabled else 0, owner_user_id, self.clock()))
+            conn.execute(
+                "INSERT INTO agent_routine_settings (agent_id, company_id, agent_tools, owner_user_id, proposals_paused, paused_reason, "
+                "consecutive_rejections, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (agent_id, company_id, 1 if current["agent_tools"] else 0, current["owner_user_id"], 1 if current["proposals_paused"] else 0,
+                 current["paused_reason"], int(current["consecutive_rejections"]), self.clock()))
+
+    def agent_tools(self, company_id: str, agent_id: str) -> bool:
+        """El agente puede programar y consultar rutinas por conversacion (opt-in por agente)."""
+        return self.settings(company_id, agent_id)["agent_tools"]
+
+    def set_agent_tools(self, company_id: str, agent_id: str, enabled: bool, owner_user_id: str | None = None) -> None:
+        values: dict[str, Any] = {"agent_tools": enabled}
+        if owner_user_id:
+            values["owner_user_id"] = owner_user_id
+        self._save_settings(company_id, agent_id, values)
 
     def owner(self, company_id: str, agent_id: str) -> str | None:
+        return self.settings(company_id, agent_id)["owner_user_id"]
+
+    def set_breaker(self, company_id: str, agent_id: str, *, paused: bool, reason: str | None, consecutive: int) -> None:
+        self._save_settings(company_id, agent_id, {"proposals_paused": paused, "paused_reason": reason, "consecutive_rejections": consecutive})
+
+    # ------------------------------------------------------------ bandeja de propuestas
+    def add_proposal(self, action: dict[str, Any], origin: str, routine_id: str | None) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO agent_proposals (action_id, company_id, agent_id, session_id, origin, routine_id, tool, tool_label, preview, "
+                "risk_json, status, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (action["action_id"], action["company_id"], action["agent_id"], action["session_id"], origin, routine_id, action["tool"],
+                 action.get("tool_label"), str(action.get("preview") or "")[:4000], json.dumps(list(action.get("risk") or []), ensure_ascii=False),
+                 "pendiente", self.clock(), float(action["expires_at"])))
+
+    def proposal(self, company_id: str, agent_id: str, action_id: str) -> dict[str, Any] | None:
         with self._connect() as conn:
-            row = conn.execute("SELECT owner_user_id FROM agent_routine_settings WHERE agent_id = ? AND company_id = ?",
-                               (agent_id, company_id)).fetchone()
-        return row["owner_user_id"] if row and row["owner_user_id"] else None
+            row = conn.execute("SELECT * FROM agent_proposals WHERE action_id = ? AND company_id = ? AND agent_id = ?",
+                               (action_id, company_id, agent_id)).fetchone()
+        return self._proposal(row) if row else None
+
+    @staticmethod
+    def _proposal(row: Any) -> dict[str, Any]:
+        data = dict(row)
+        data["risk"] = json.loads(data.pop("risk_json") or "[]")
+        return data
+
+    def proposals(self, company_id: str, agent_id: str, limit: int = 30) -> list[dict[str, Any]]:
+        now = self.clock()
+        with self._lock, self._connect() as conn:
+            conn.execute("UPDATE agent_proposals SET status = 'vencida' WHERE company_id = ? AND agent_id = ? AND status = 'pendiente' "
+                         "AND expires_at < ?", (company_id, agent_id, now))
+            rows = conn.execute("SELECT * FROM agent_proposals WHERE company_id = ? AND agent_id = ? ORDER BY created_at DESC LIMIT ?",
+                                (company_id, agent_id, limit)).fetchall()
+        return [self._proposal(row) for row in rows]
+
+    def decide_proposal(self, action_id: str, status: str, result: str, decided_by: str | None) -> bool:
+        """Solo una decision por propuesta: pendiente -> aprobada | rechazada | fallida | vencida."""
+        with self._lock, self._connect() as conn:
+            cursor = conn.execute("UPDATE agent_proposals SET status = ?, result = ?, decided_by = ?, decided_at = ? WHERE action_id = ? "
+                                  "AND status = 'pendiente'", (status, result[:2000], decided_by, self.clock(), action_id))
+        return cursor.rowcount == 1
+
+    def rejections_since(self, company_id: str, agent_id: str, since: float) -> int:
+        with self._connect() as conn:
+            row = conn.execute("SELECT COUNT(*) AS total FROM agent_proposals WHERE company_id = ? AND agent_id = ? AND status = 'rechazada' "
+                               "AND decided_at >= ?", (company_id, agent_id, since)).fetchone()
+        return int(row["total"] or 0)
 
     # ------------------------------------------------------------ rutinas
     @staticmethod
@@ -111,6 +199,7 @@ class RoutineStore:
         data = dict(row)
         data["schedule"] = json.loads(data.pop("schedule_json") or "{}")
         data["enabled"] = bool(data["enabled"])
+        data["can_propose"] = bool(data.get("can_propose"))
         return data
 
     def save(self, routine: dict[str, Any]) -> dict[str, Any]:
@@ -121,14 +210,14 @@ class RoutineStore:
             conn.execute("DELETE FROM agent_routines WHERE routine_id = ?", (routine_id,))
             conn.execute(
                 "INSERT INTO agent_routines (routine_id, company_id, agent_id, name, prompt, schedule_json, timezone, active_from, "
-                "active_to, enabled, next_run_at, last_run_at, last_status, last_detail, created_by, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "active_to, enabled, next_run_at, last_run_at, last_status, last_detail, created_by, created_at, updated_at, can_propose) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (routine_id, routine["company_id"], routine["agent_id"], routine["name"], routine["prompt"],
                  json.dumps(routine["schedule"], ensure_ascii=False), routine["timezone"], routine.get("active_from") or "",
                  routine.get("active_to") or "", 1 if routine.get("enabled", True) else 0, routine.get("next_run_at"),
                  routine.get("last_run_at"), routine.get("last_status"), routine.get("last_detail"),
                  existing["created_by"] if existing else routine.get("created_by"),
-                 existing["created_at"] if existing else now, now),
+                 existing["created_at"] if existing else now, now, 1 if routine.get("can_propose") else 0),
             )
         return self.get(routine["company_id"], routine["agent_id"], routine_id)  # type: ignore[return-value]
 
@@ -235,5 +324,5 @@ class RoutineStore:
 
     def delete_agent(self, agent_id: str) -> None:
         with self._lock, self._connect() as conn:
-            for table in ("agent_routines", "agent_routine_runs", "agent_notifications", "agent_routine_settings"):
+            for table in ("agent_routines", "agent_routine_runs", "agent_notifications", "agent_routine_settings", "agent_proposals"):
                 conn.execute(f"DELETE FROM {table} WHERE agent_id = ?", (agent_id,))

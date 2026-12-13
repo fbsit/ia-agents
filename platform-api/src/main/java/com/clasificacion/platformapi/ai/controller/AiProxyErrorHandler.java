@@ -9,7 +9,10 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
-@RestControllerAdvice(assignableTypes = {AgentsController.class, AgentQualityController.class, AgentToolsController.class, MemoryController.class, CommerceController.class, UsageController.class, WhatsAppConnectionsController.class})
+// Todos los controladores que proxean al motor: su error (400/404/409/403...) llega a la consola con el mismo codigo y detalle.
+@RestControllerAdvice(assignableTypes = {AgentsController.class, AgentQualityController.class, AgentToolsController.class, MemoryController.class,
+    CommerceController.class, UsageController.class, WhatsAppConnectionsController.class, AgentBudgetController.class, AgentCodingController.class,
+    AgentLibraryController.class, AgentRoutinesController.class, AgentVersionController.class, AgentVoiceController.class})
 public class AiProxyErrorHandler {
     @ExceptionHandler(AiEngineException.class)
     public ResponseEntity<Map<String, String>> handleAiEngineError(AiEngineException exc) {

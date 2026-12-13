@@ -23,7 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 public class AgentRoutinesController {
-    private static final List<String> FIELDS = List.of("name", "prompt", "schedule", "timezone", "active_from", "active_to", "enabled");
+    private static final List<String> FIELDS = List.of("name", "prompt", "schedule", "timezone", "active_from", "active_to", "enabled", "can_propose");
     private final AiGatewayService aiGatewayService;
 
     public AgentRoutinesController(AiGatewayService aiGatewayService) {
@@ -104,6 +104,31 @@ public class AgentRoutinesController {
     ) {
         return aiGatewayService.agentProxy(authorization, requestId, companyId, orgId, "POST",
             base(agentId) + "/" + encode(routineId) + "/run", Map.of());
+    }
+
+    @PostMapping("/agents/{agentId}/proposals/{actionId}/{decision:approve|reject}")
+    public Object decide(
+        @PathVariable String agentId,
+        @PathVariable String actionId,
+        @PathVariable String decision,
+        @RequestParam(value = "company_id", required = false) String companyId,
+        @RequestParam(value = "org_id", required = false) String orgId,
+        @RequestHeader(value = "Authorization", required = false) String authorization,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId
+    ) {
+        return aiGatewayService.agentProxy(authorization, requestId, companyId, orgId, "POST",
+            "/agents/" + encode(agentId) + "/proposals/" + encode(actionId) + "/" + decision, Map.of());
+    }
+
+    @PostMapping("/agents/{agentId}/routines/proposals/resume")
+    public Object resume(
+        @PathVariable String agentId,
+        @RequestParam(value = "company_id", required = false) String companyId,
+        @RequestParam(value = "org_id", required = false) String orgId,
+        @RequestHeader(value = "Authorization", required = false) String authorization,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId
+    ) {
+        return aiGatewayService.agentProxy(authorization, requestId, companyId, orgId, "POST", base(agentId) + "/proposals/resume", Map.of());
     }
 
     @PostMapping("/agents/{agentId}/notifications/claim")

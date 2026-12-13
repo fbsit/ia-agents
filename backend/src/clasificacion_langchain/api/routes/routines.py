@@ -7,6 +7,9 @@ Rutinas programadas y avisos al dueno (rutas internas; las proxea Spring).
 - PUT    /agents/{id}/routines/{routine_id}            mismos campos (parcial)
 - DELETE /agents/{id}/routines/{routine_id}
 - POST   /agents/{id}/routines/{routine_id}/run        corre ahora (en segundo plano)
+- POST   /agents/{id}/proposals/{action_id}/approve    bandeja: aprobar (ejecuta una sola vez) o
+- POST   /agents/{id}/proposals/{action_id}/reject     rechazar una propuesta
+- POST   /agents/{id}/routines/proposals/resume        reanuda las propuestas pausadas por el disyuntor
 - POST   /agents/{id}/notifications/claim              el escritorio de Jarvis recoge avisos no entregados
 - POST   /agents/{id}/notifications/{id}/read
 """
@@ -100,6 +103,21 @@ def routine_run(agent_id: str, routine_id: str, request: Request,
                 context: tuple[str, str, str, str] = Depends(internal_context)) -> dict:
     service, agent, _ = _ctx(request, context, agent_id)
     return _guard(lambda: service.run_now(agent, routine_id))
+
+
+@router.post("/agents/{agent_id}/proposals/{action_id}/{decision}")
+def proposal_decide(agent_id: str, action_id: str, decision: str, request: Request,
+                    context: tuple[str, str, str, str] = Depends(internal_context)) -> dict:
+    if decision not in {"approve", "reject"}:
+        raise HTTPException(status_code=404, detail="Decision desconocida")
+    service, agent, user_id = _ctx(request, context, agent_id)
+    return _guard(lambda: service.decide(agent, action_id, decision, decided_by=user_id))
+
+
+@router.post("/agents/{agent_id}/routines/proposals/resume")
+def proposals_resume(agent_id: str, request: Request, context: tuple[str, str, str, str] = Depends(internal_context)) -> dict:
+    service, agent, _ = _ctx(request, context, agent_id)
+    return service.resume_proposals(agent)
 
 
 @router.post("/agents/{agent_id}/notifications/claim")

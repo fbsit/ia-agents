@@ -403,6 +403,7 @@ def build_routine_service(container: RuntimeContainer) -> Any:
         service.use_jobs(container.background_jobs)
     if agent_service.tool_agent is not None:
         agent_service.tool_agent.routines = RoutineAgentTools(service)
+        agent_service.tool_agent.on_pending = service.record_pending  # acciones solo-boton del chat: tambien a la bandeja
     if container.trigger_runtime is not None:
         container.trigger_runtime.extra_jobs.append(service.sweep)
     agent_service.agent_deleted_hooks = (*agent_service.agent_deleted_hooks, lambda agent: store.delete_agent(agent.agent_id))

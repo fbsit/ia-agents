@@ -81,6 +81,9 @@ public final class AuditActionResolver {
         rule("PUT", "/agents/" + ID + "/routines/" + ID, "agent.routine.update", "routine", 2, null),
         rule("DELETE", "/agents/" + ID + "/routines/" + ID, "agent.routine.delete", "routine", 2, null),
         rule("POST", "/agents/" + ID + "/routines/" + ID + "/run", "agent.routine.run", "routine", 2, null),
+        rule("POST", "/agents/" + ID + "/routines/proposals/resume", "agent.routine.proposals.resume", "agent", 1, null),
+        rule("POST", "/agents/" + ID + "/proposals/" + ID + "/approve", "agent.proposal.approve", "proposal", 2, null),
+        rule("POST", "/agents/" + ID + "/proposals/" + ID + "/reject", "agent.proposal.reject", "proposal", 2, null),
         // Fase 24: WhatsApp como conexion del tenant.
         rule("POST", "/connections/whatsapp", "whatsapp.connection.create", "whatsapp_connection", 0, "connection_id"),
         rule("PUT", "/connections/whatsapp/" + ID, "whatsapp.connection.update", "whatsapp_connection", 1, null),

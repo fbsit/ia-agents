@@ -36,7 +36,7 @@ from clasificacion_langchain.flows.tool_registry import PAGED_TYPES, READ_TYPES,
 
 from clasificacion_langchain import llm_cache
 
-from . import injection
+from . import injection, risk
 from .tool_policies import (
     ToolUsageStore, cap_results, check_limits, clean_limits, clean_output, normalize_display, render_template, summary_for_llm, total_text,
 )
@@ -49,6 +49,7 @@ PENDING_TTL_SECONDS = 600
 TOOL_RESULT_MAX_CHARS = 4000
 MCP_CHANNEL = "mcp"  # canal de las preguntas que llegan por el MCP de la biblioteca
 SCHEDULE_CHANNEL = "schedule"  # corridas de rutinas programadas: solo herramientas de lectura
+PROPOSE_CHANNEL = "schedule_propose"  # rutinas que pueden PROPONER acciones: lecturas + escrituras permitidas (quedan pendientes)
 # Fase 26: tambien variantes habladas ("si, dale", "hazlo", "si por favor") que llegan por voz.
 CONFIRM_WORDS = re.compile(
     r"^\s*(s[ií](,?\s*(confirmo|dale|hazlo|por favor|adelante|claro))?|confirmo|confirmar|confirma|confirmado|dale|hazlo|ok|okay|de acuerdo|adelante|procede)[\s.!]*$",
@@ -314,8 +315,8 @@ class SqlitePendingActionStore:
             data.update(updates or {})
             data["status"] = to_status
             cursor = conn.execute(
-                "UPDATE agent_pending_actions SET status = ?, data_json = ? WHERE action_id = ? AND status = ?",
-                (to_status, json.dumps(data, ensure_ascii=False, default=str), action_id, from_status),
+                "UPDATE agent_pending_actions SET status = ?, data_json = ?, expires_at = ? WHERE action_id = ? AND status = ?",
+                (to_status, json.dumps(data, ensure_ascii=False, default=str), float(data.get("expires_at") or 0), action_id, from_status),
             )
             return cursor.rowcount == 1
 
@@ -364,6 +365,8 @@ class RedisPendingActionStore:
                 data.update(updates or {})
                 data["status"] = to_status
                 ttl = pipe.ttl(key)
+                if updates and "expires_at" in updates:  # una propuesta de la bandeja puede esperar mas que el chat
+                    ttl = max(int(ttl) if ttl and ttl > 0 else 0, int(float(updates["expires_at"]) - time.time()) + 3600)
                 pipe.multi()
                 pipe.set(key, json.dumps(data, ensure_ascii=False, default=str), ex=max(60, int(ttl) if ttl and ttl > 0 else 3600))
                 pipe.execute()
@@ -603,6 +606,8 @@ class ToolAgent:
         self.library = None
         # Rutinas programadas (RoutineAgentTools); las inyecta el runtime.
         self.routines = None
+        # Bandeja de aprobaciones: recibe cada accion pendiente que solo se confirma con boton (la inyecta el runtime).
+        self.on_pending: Callable[[dict[str, Any]], Any] | None = None
 
     @staticmethod
     def session_key(company_id: str, agent_id: str, session_id: str) -> str:
@@ -623,9 +628,13 @@ class ToolAgent:
         tools = tools + self.library_tools(agent, channel, {tool.name for tool in tools})
         tools = tools + self.routine_tools(agent, channel, {tool.name for tool in tools})
         tools = tools + self.coding_tools(agent, channel, {tool.name for tool in tools})
+        tools = [tool for tool in tools if risk.tier(tool) != risk.NUNCA]  # lista dura: ni se ofrecen
         if channel == SCHEDULE_CHANNEL:
             # Una rutina corre sin el usuario presente: solo lee. Impuesto aqui, no en el prompt.
             tools = [tool for tool in tools if tool.side_effect == "read"]
+        elif channel == PROPOSE_CHANNEL:
+            # Puede proponer escrituras (quedan pendientes en la bandeja), salvo las que una rutina nunca propone.
+            tools = [tool for tool in tools if tool.side_effect == "read" or risk.allowed_in_routine(tool)]
         return tools
 
     def routine_tools(self, agent: Any, channel: str | None, taken: set[str] | None = None) -> list[AgentTool]:
@@ -899,11 +908,13 @@ class ToolAgent:
                         messages: list[dict[str, Any]], remaining: list[dict[str, Any]], step: int,
                         executed: list[dict[str, Any]], system: str = "", displays: list[dict[str, Any]] | None = None,
                         taint: injection.TaintTracker | None = None) -> dict[str, Any]:
-        risk = taint.assess(args) if taint is not None else []
+        reasons = taint.assess(args) if taint is not None else []
         preview = _preview(tool, args)
-        if risk:
-            preview = "⚠ Revisa antes de confirmar: " + " ".join(risk) + "\n" + preview
-            logger.warning("agent_action_risky agent_id=%s tool=%s reasons=%s", agent.agent_id, tool.name, " | ".join(risk))
+        if reasons:
+            preview = "⚠ Revisa antes de confirmar: " + " ".join(reasons) + "\n" + preview
+            logger.warning("agent_action_risky agent_id=%s tool=%s reasons=%s", agent.agent_id, tool.name, " | ".join(reasons))
+        if risk.tier(tool) == risk.BOTON:
+            reasons = [*reasons, risk.BUTTON_REASON]
         action = {
             "action_id": f"act_{uuid.uuid4().hex[:20]}",
             "session_key": self.session_key(agent.company_id, agent.agent_id, session_id),
@@ -916,7 +927,8 @@ class ToolAgent:
             "args": args,
             "editable_fields": [name for name in tool.editable_fields() if name in args or name in {p["name"] for p in tool.params if p.get("required")}],
             "preview": preview,
-            "risk": risk,
+            "risk": reasons,
+            "risk_tier": risk.tier(tool),
             "taint": taint.to_dict() if taint is not None else None,
             "tool_call_id": call_id,
             "remaining_calls": remaining,
@@ -931,6 +943,11 @@ class ToolAgent:
         }
         self.pending.put(action)
         executed.append({"name": tool.name, "label": tool.label, "side_effect": "write", "status": "pending_confirmation", "duration_ms": 0})
+        if reasons and self.on_pending is not None:
+            try:
+                self.on_pending(action)
+            except Exception as exc:  # noqa: BLE001 - la bandeja es un aviso extra; la accion sigue pendiente
+                logger.warning("agent_pending_inbox_failed agent_id=%s detail=%s", agent.agent_id, exc)
         return action
 
     @staticmethod
@@ -984,6 +1001,11 @@ class ToolAgent:
                 tools[tool.name] = tool
         if tool is None:
             raise ActionError("La herramienta ya no esta habilitada para este agente", 409)
+        if risk.tier(tool) == risk.NUNCA:
+            # Lista dura: ninguna aprobacion la habilita (boton, chat ni API).
+            self.pending.transition(action_id, "pending", "cancelled")
+            logger.warning("agent_action_never_refused agent_id=%s tool=%s", agent.agent_id, tool.name)
+            raise ActionError("Esta accion esta prohibida para el agente y no se puede ejecutar", 403)
         args = dict(action["args"])
         if edits:
             for key, value in edits.items():

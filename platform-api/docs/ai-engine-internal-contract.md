@@ -347,6 +347,9 @@ Mapped by `AiEngineProperties`.
 | PUT | `/internal/ai/agents/{id}/routines/{routine_id}` | mismos campos, parcial |
 | DELETE | `/internal/ai/agents/{id}/routines/{routine_id}` | — |
 | POST | `/internal/ai/agents/{id}/routines/{routine_id}/run` | — (corre ahora, en segundo plano) |
+| POST | `/internal/ai/agents/{id}/routines/settings` (PUT) | `{agent_tools}` |
+| POST | `/internal/ai/agents/{id}/proposals/{action_id}/approve` o `/reject` | — (bandeja: una sola ejecucion; vencidas no corren) |
+| POST | `/internal/ai/agents/{id}/routines/proposals/resume` | — (reanuda las propuestas pausadas por el disyuntor) |
 | POST | `/internal/ai/agents/{id}/notifications/claim` | — (el escritorio recoge avisos no entregados) |
 | POST | `/internal/ai/agents/{id}/notifications/{notification_id}/read` | — |
 

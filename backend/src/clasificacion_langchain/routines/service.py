@@ -27,6 +27,10 @@ logger = logging.getLogger(__name__)
 
 JOB_KIND = "routine_run"
 SCHEDULE_CHANNEL = "schedule"
+PROPOSE_CHANNEL = "schedule_propose"  # rutinas que pueden proponer acciones (quedan en la bandeja)
+PROPOSAL_TTL_SECONDS = 24 * 3600
+BREAKER_CONSECUTIVE = 3  # rechazos seguidos que pausan las propuestas automaticas
+BREAKER_DAILY = 20
 NO_REPLY = "NO_REPLY"
 DEFAULT_TIMEZONE = "America/Santiago"
 DAY_NAMES = ["lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo"]
@@ -41,6 +45,11 @@ RUN_INSTRUCTIONS = (
     "Si la instruccion pide un resumen o un informe, entregalo siempre: si no hay nada, dilo en una linea (por ejemplo "
     "'Hoy no tienes reuniones ni pendientes'); si te falta acceso a algo (agenda, correo), dilo. "
     f"Responde exactamente {NO_REPLY} y nada mas solo cuando la instruccion es vigilar algo ('avisame si...') y eso no ocurrio."
+)
+PROPOSE_INSTRUCTIONS = (
+    " Esta rutina puede PROPONER una accion de escritura si la instruccion lo pide (por ejemplo un borrador de respuesta): "
+    "usa la herramienta y la accion quedara pendiente en la bandeja del usuario, que la aprueba o la rechaza. Nunca se "
+    "ejecuta sola. Propone como maximo una accion por corrida."
 )
 
 
@@ -158,6 +167,8 @@ class RoutineService:
                 "runs": self.store.runs(agent.company_id, agent.agent_id, limit=20),
                 "limits": {"max_routines": self.max_routines, "max_runs_per_day": self.max_runs_per_day, "min_interval_hours": 1},
                 "agent_tools": self.store.agent_tools(agent.company_id, agent.agent_id),
+                "proposals": self.store.proposals(agent.company_id, agent.agent_id),
+                "breaker": self.breaker(agent),
                 "default_timezone": DEFAULT_TIMEZONE}
 
     def set_agent_tools(self, agent: Any, enabled: bool, owner_user_id: str | None = None) -> dict[str, Any]:
@@ -176,7 +187,7 @@ class RoutineService:
 
     def update(self, agent: Any, routine_id: str, data: dict[str, Any]) -> dict[str, Any]:
         current = self._get(agent, routine_id)
-        merged = {**{key: current[key] for key in ("name", "prompt", "schedule", "timezone", "active_from", "active_to", "enabled")}, **data}
+        merged = {**{key: current[key] for key in ("name", "prompt", "schedule", "timezone", "active_from", "active_to", "enabled", "can_propose")}, **data}
         routine = self._clean(agent, merged)
         routine.update({"routine_id": routine_id, "last_run_at": current["last_run_at"], "last_status": current["last_status"],
                         "last_detail": current["last_detail"]})
@@ -215,6 +226,7 @@ class RoutineService:
             _hm(active_from), _hm(active_to)
         enabled = bool(data.get("enabled", True))
         return {"company_id": agent.company_id, "agent_id": agent.agent_id, "name": name, "prompt": prompt, "schedule": schedule,
+                "can_propose": bool(data.get("can_propose", False)),
                 "timezone": tz_name, "active_from": active_from, "active_to": active_to, "enabled": enabled,
                 "next_run_at": next_run(schedule, tz_name, self.clock(), active_from, active_to) if enabled else None}
 
@@ -258,22 +270,110 @@ class RoutineService:
         if self.store.runs_since(agent.company_id, agent.agent_id, day_start) >= self.max_runs_per_day:
             return self._close(routine, None, "omitida", f"Tope de {self.max_runs_per_day} corridas por dia alcanzado")
         run_id = self.store.start_run(routine, trigger)
+        propose = routine.get("can_propose") and not self.store.settings(agent.company_id, agent.agent_id)["proposals_paused"]
         try:
             answer = self.agent_service.chat(
-                agent, routine["prompt"] + RUN_INSTRUCTIONS, agent.company_id,
-                session_id=f"rutina-{routine_id[:12]}-{int(now)}", channel=SCHEDULE_CHANNEL, origin="routine",
-                subject=self._subject(routine),
+                agent, routine["prompt"] + RUN_INSTRUCTIONS + (PROPOSE_INSTRUCTIONS if propose else ""), agent.company_id,
+                session_id=f"rutina-{routine_id[:12]}-{int(now)}", channel=PROPOSE_CHANNEL if propose else SCHEDULE_CHANNEL,
+                origin="routine", subject=self._subject(routine),
             )
             text = (getattr(answer, "answer", None) or "").strip()
         except Exception as exc:  # noqa: BLE001 - una rutina rota no tumba el barrido
             logger.warning("routine_run_failed routine_id=%s detail=%s", routine_id, exc)
             return self._close(routine, run_id, "error", f"{type(exc).__name__}: {exc}")
+        pending = getattr(answer, "pending_action", None)
+        if propose and isinstance(pending, dict) and pending.get("action_id"):
+            return self._propose(agent, routine, run_id, pending)
         if not text or text.upper().strip(" .") == NO_REPLY or text.upper().startswith(NO_REPLY):
             return self._close(routine, run_id, "sin_novedad", "Nada que avisar")
         notification = self.store.notify(agent.company_id, agent.agent_id, routine_id, routine["name"], text)
         logger.info("routine_notified routine_id=%s agent_id=%s", routine_id, agent.agent_id)
         result = self._close(routine, run_id, "avisada", text[:200])
         return {**result, "notification_id": notification["notification_id"]}
+
+    def _propose(self, agent: Any, routine: dict[str, Any], run_id: str, public: dict[str, Any]) -> dict[str, Any]:
+        """La accion que propuso la rutina queda pendiente 24 h, solo aprobable con el boton de la bandeja."""
+        from clasificacion_langchain.agents import risk
+
+        pending_store = self.agent_service.tool_agent.pending
+        action = pending_store.get(public["action_id"])
+        if action is None:
+            return self._close(routine, run_id, "error", "La propuesta no quedo registrada")
+        reasons = [*list(action.get("risk") or []), risk.PROPOSAL_REASON]
+        expires_at = self.clock() + PROPOSAL_TTL_SECONDS
+        pending_store.transition(action["action_id"], "pending", "pending", {"risk": reasons, "expires_at": expires_at, "origin": "routine"})
+        self.store.add_proposal({**action, "risk": reasons, "expires_at": expires_at}, "rutina", routine["routine_id"])
+        self.store.notify(agent.company_id, agent.agent_id, routine["routine_id"], routine["name"],
+                          f"Propone: {action.get('preview') or action.get('tool_label')}\n\nApruébala o recházala en la bandeja "
+                          "(Agente → Rutinas). No se ejecuta sin tu aprobación.")
+        logger.info("routine_proposed routine_id=%s action_id=%s", routine["routine_id"], action["action_id"])
+        return {**self._close(routine, run_id, "propuso", f"Propuesta: {action.get('tool_label') or action['tool']}"),
+                "action_id": action["action_id"]}
+
+    def record_pending(self, action: dict[str, Any]) -> None:
+        """Acciones del chat que solo se confirman con boton (sensibles o tras contenido sospechoso): tambien a la bandeja."""
+        if action.get("origin") == "routine":
+            return
+        self.store.add_proposal(action, "conversacion", None)
+
+    def decide(self, agent: Any, action_id: str, decision: str, decided_by: str | None = None) -> dict[str, Any]:
+        """Aprobar o rechazar desde la bandeja (boton). Una sola decision por propuesta; vencidas no se ejecutan."""
+        from clasificacion_langchain.agents.tool_agent import ActionError
+
+        proposal = self.store.proposal(agent.company_id, agent.agent_id, action_id)
+        if proposal is None:
+            raise RoutineNotFound("Propuesta no encontrada")
+        if proposal["status"] != "pendiente":
+            raise RoutineError(f"La propuesta ya esta {proposal['status']}")
+        if proposal["expires_at"] < self.clock():
+            self.store.decide_proposal(action_id, "vencida", "Vencio sin decision", decided_by)
+            raise RoutineError("La propuesta vencio; pidela de nuevo")
+        try:
+            answer = self.agent_service.resolve_action_turn(agent=agent, action_id=action_id, session_id=proposal["session_id"],
+                                                            decision="confirm" if decision == "approve" else "cancel", channel="inbox")
+        except ActionError as exc:
+            self.store.decide_proposal(action_id, "fallida", str(exc), decided_by)
+            if getattr(exc, "status_code", 400) == 403:
+                self._register_rejection(agent, blocked=True)
+            raise RoutineError(str(exc)) from exc
+        status = "aprobada" if decision == "approve" else "rechazada"
+        self.store.decide_proposal(action_id, status, getattr(answer, "answer", "") or "", decided_by)
+        if status == "rechazada" and proposal["origin"] == "rutina":
+            self._register_rejection(agent)
+        elif status == "aprobada":
+            settings = self.store.settings(agent.company_id, agent.agent_id)
+            self.store.set_breaker(agent.company_id, agent.agent_id, paused=settings["proposals_paused"], reason=settings["paused_reason"],
+                                   consecutive=0)
+        return {"status": status, "answer": getattr(answer, "answer", "")}
+
+    def _register_rejection(self, agent: Any, blocked: bool = False) -> None:
+        """Disyuntor: 3 rechazos o bloqueos seguidos, o 20 en el dia, pausan las propuestas automaticas y avisan al dueno."""
+        settings = self.store.settings(agent.company_id, agent.agent_id)
+        consecutive = settings["consecutive_rejections"] + 1
+        day_start = datetime.fromtimestamp(self.clock(), zone(DEFAULT_TIMEZONE)).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        today = self.store.rejections_since(agent.company_id, agent.agent_id, day_start)
+        reason = None
+        if consecutive >= BREAKER_CONSECUTIVE:
+            reason = f"{consecutive} propuestas seguidas rechazadas o bloqueadas"
+        elif today >= BREAKER_DAILY:
+            reason = f"{today} propuestas rechazadas hoy"
+        if reason and not settings["proposals_paused"]:
+            self.store.notify(agent.company_id, agent.agent_id, None, "Propuestas pausadas",
+                              f"Pausé las propuestas automáticas de las rutinas ({reason}). Las rutinas siguen avisando; "
+                              "reanuda las propuestas desde Agente → Rutinas cuando quieras.")
+            logger.warning("routine_breaker_open agent_id=%s reason=%s", agent.agent_id, reason)
+        self.store.set_breaker(agent.company_id, agent.agent_id, paused=settings["proposals_paused"] or bool(reason),
+                               reason=reason or settings["paused_reason"], consecutive=consecutive)
+
+    def breaker(self, agent: Any) -> dict[str, Any]:
+        settings = self.store.settings(agent.company_id, agent.agent_id)
+        return {"paused": settings["proposals_paused"], "reason": settings["paused_reason"],
+                "consecutive_rejections": settings["consecutive_rejections"], "limit_consecutive": BREAKER_CONSECUTIVE,
+                "limit_daily": BREAKER_DAILY}
+
+    def resume_proposals(self, agent: Any) -> dict[str, Any]:
+        self.store.set_breaker(agent.company_id, agent.agent_id, paused=False, reason=None, consecutive=0)
+        return self.breaker(agent)
 
     def _subject(self, routine: dict[str, Any]) -> Any:
         """La corrida lee la memoria del dueno: quien la creo en la consola, o quien activo las rutinas por conversacion."""

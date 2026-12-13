@@ -8,24 +8,27 @@ import { ConsoleSideNav } from "@/components/console-side-nav";
 import { listOrganizations } from "@/lib/platform-api";
 import {
   createRoutine,
+  decideProposal,
   deleteRoutine,
   getRoutines,
   markNotificationRead,
   type RoutineInput,
   type RoutineSchedule,
   type RoutinesOverview,
+  resumeProposals,
   runRoutine,
   saveRoutineSettings,
   updateRoutine,
 } from "@/lib/routines-api";
 import { readSession } from "@/lib/session";
 
-/* Rutinas: instrucciones que el agente corre solo en un horario. Solo leen (correo, agenda, memoria, biblioteca) y
-   dejan un aviso; nunca envían ni modifican nada. Los avisos llegan aquí y al escritorio de Jarvis. */
+/* Rutinas: instrucciones que el agente corre solo en un horario. Leen (correo, agenda, memoria, biblioteca) y dejan un
+   aviso. Si se les permite, PROPONEN una acción que queda en la bandeja: nada se ejecuta sin el botón de aprobar. */
 
 const DAY_LABELS = ["Lu", "Ma", "Mi", "Ju", "Vi", "Sá", "Do"];
 const STATUS_LABEL: Record<string, string> = {
   avisada: "dejó un aviso",
+  propuso: "propuso una acción",
   sin_novedad: "sin novedad",
   omitida: "omitida",
   error: "error",
@@ -37,8 +40,25 @@ function when(ts: number | null | undefined): string {
   return new Date(ts * 1000).toLocaleString("es-CL", { dateStyle: "short", timeStyle: "short" });
 }
 
-type Draft = { name: string; prompt: string; kind: "daily" | "interval"; time: string; days: number[]; hours: number; from: string; to: string };
-const EMPTY: Draft = { name: "", prompt: "", kind: "daily", time: "08:30", days: [0, 1, 2, 3, 4], hours: 2, from: "", to: "" };
+type Draft = {
+  name: string;
+  prompt: string;
+  kind: "daily" | "interval";
+  time: string;
+  days: number[];
+  hours: number;
+  from: string;
+  to: string;
+  propose: boolean;
+};
+const EMPTY: Draft = { name: "", prompt: "", kind: "daily", time: "08:30", days: [0, 1, 2, 3, 4], hours: 2, from: "", to: "", propose: false };
+const PROPOSAL_STATUS: Record<string, string> = {
+  pendiente: "por aprobar",
+  aprobada: "aprobada",
+  rechazada: "rechazada",
+  fallida: "no se pudo ejecutar",
+  vencida: "vencida",
+};
 
 export default function AgentRoutinesPage() {
   const params = useParams<{ id: string }>();
@@ -101,7 +121,14 @@ export default function AgentRoutinesPage() {
   const input = (): RoutineInput => {
     const schedule: RoutineSchedule =
       draft.kind === "daily" ? { kind: "daily", time: draft.time, days: draft.days } : { kind: "interval", hours: draft.hours };
-    return { name: draft.name.trim(), prompt: draft.prompt.trim(), schedule, active_from: draft.from, active_to: draft.to };
+    return {
+      name: draft.name.trim(),
+      prompt: draft.prompt.trim(),
+      schedule,
+      active_from: draft.from,
+      active_to: draft.to,
+      can_propose: draft.propose,
+    };
   };
 
   const save = () =>
@@ -129,6 +156,7 @@ export default function AgentRoutinesPage() {
       hours: routine.schedule.kind === "interval" ? routine.schedule.hours : 2,
       from: routine.active_from,
       to: routine.active_to,
+      propose: routine.can_propose,
     });
   };
 
@@ -139,6 +167,7 @@ export default function AgentRoutinesPage() {
     }));
 
   const unread = (data?.notifications ?? []).filter((item) => item.status === "nueva").length;
+  const pendingProposals = (data?.proposals ?? []).filter((item) => item.status === "pendiente");
   const canSave = draft.name.trim().length >= 2 && draft.prompt.trim().length >= 8 && (draft.kind === "interval" || draft.days.length > 0);
 
   return (
@@ -156,8 +185,9 @@ export default function AgentRoutinesPage() {
                 </p>
                 <h2>Rutinas programadas</h2>
                 <p>
-                  El agente revisa solo lo que le pidas, en el horario que elijas, y te deja un aviso. Las rutinas <strong>solo leen</strong>{" "}
-                  (correo, agenda, memoria, biblioteca): nunca envían ni modifican nada. Si no hay nada que contar, no avisa.
+                  El agente revisa solo lo que le pidas, en el horario que elijas, y te deja un aviso. Las rutinas <strong>leen</strong> (correo,
+                  agenda, memoria, biblioteca) y, si se lo permites, <strong>proponen</strong> una acción que queda en la bandeja: nada se envía ni
+                  se modifica sin tu aprobación.
                 </p>
               </div>
               <dl className="bib-stats">
@@ -174,8 +204,8 @@ export default function AgentRoutinesPage() {
                   <dd className={unread ? "is-warn" : ""}>{data ? unread : "—"}</dd>
                 </div>
                 <div>
-                  <dt>Tope diario</dt>
-                  <dd>{data?.limits.max_runs_per_day ?? "—"}</dd>
+                  <dt>Por aprobar</dt>
+                  <dd className={pendingProposals.length ? "is-warn" : ""}>{data ? pendingProposals.length : "—"}</dd>
                 </div>
               </dl>
             </section>
@@ -275,6 +305,10 @@ export default function AgentRoutinesPage() {
                       <input className="bib-input" type="time" value={draft.to} onChange={(e) => setDraft({ ...draft, to: e.target.value })} />
                     </div>
                   )}
+                  <label className="bib-switch">
+                    <input type="checkbox" checked={draft.propose} onChange={(e) => setDraft({ ...draft, propose: e.target.checked })} />
+                    <span>Puede proponer acciones (quedan en la bandeja; nada se ejecuta sin tu aprobación)</span>
+                  </label>
                   <div className="bib-actions">
                     <button type="button" className="ds-btn ds-btn--primary bib-btn" disabled={!canSave || busy === "save"} onClick={() => void save()}>
                       <i className="pi pi-check" aria-hidden="true" /> {editing ? "Guardar cambios" : "Programar"}
@@ -308,6 +342,7 @@ export default function AgentRoutinesPage() {
                         <div className="bib-entry-head">
                           <strong>{routine.name}</strong>
                           <span className="bib-pill">{routine.enabled ? routine.schedule_label : "pausada"}</span>
+                          {routine.can_propose ? <span className="bib-pill">propone</span> : null}
                         </div>
                         <p className="bib-summary">{routine.prompt}</p>
                         <p className="bib-meta">
@@ -365,6 +400,87 @@ export default function AgentRoutinesPage() {
               </div>
 
               <div className="bib-col">
+                <section className="ds-panel bib-card" aria-labelledby="rut-inbox-title">
+                  <header className="bib-card-head">
+                    <div>
+                      <h3 id="rut-inbox-title">Bandeja de aprobaciones</h3>
+                      <p className="bib-sub">
+                        Acciones propuestas por rutinas o acciones sensibles del chat. Se ejecutan una sola vez y solo con este botón; vencen en 24
+                        horas.
+                      </p>
+                    </div>
+                  </header>
+                  {data?.breaker.paused ? (
+                    <div className="ds-alert ds-alert--danger" role="alert">
+                      <i className="pi pi-pause" aria-hidden="true" />
+                      <div>
+                        <p>Propuestas automáticas pausadas: {data.breaker.reason}. Las rutinas siguen avisando.</p>
+                        <button
+                          type="button"
+                          className="ds-btn bib-btn"
+                          disabled={busy !== null}
+                          onClick={() =>
+                            void run("resume", async (token) => {
+                              await resumeProposals(token, params.id, scope);
+                              return "Propuestas reanudadas.";
+                            })
+                          }
+                        >
+                          Reanudar propuestas
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                  {(data?.proposals ?? []).length === 0 ? <p className="bib-empty">Nada por aprobar.</p> : null}
+                  <ul className="bib-list">
+                    {(data?.proposals ?? []).map((item) => (
+                      <li key={item.action_id}>
+                        <div className="bib-entry-head">
+                          <strong>{item.tool_label ?? item.tool}</strong>
+                          <span className="bib-pill">{PROPOSAL_STATUS[item.status] ?? item.status}</span>
+                          <span className="bib-pill">{item.origin === "rutina" ? "rutina" : "conversación"}</span>
+                        </div>
+                        <p className="bib-body">{item.preview}</p>
+                        {item.risk.length ? <p className="bib-meta">{item.risk.join(" ")}</p> : null}
+                        <p className="bib-meta">
+                          {when(item.created_at)}
+                          {item.status === "pendiente" ? ` · vence ${when(item.expires_at)}` : item.result ? ` · ${item.result.slice(0, 200)}` : ""}
+                        </p>
+                        {item.status === "pendiente" ? (
+                          <div className="bib-actions">
+                            <button
+                              type="button"
+                              className="ds-btn ds-btn--primary bib-btn"
+                              disabled={busy !== null}
+                              onClick={() =>
+                                void run(`approve:${item.action_id}`, async (token) => {
+                                  const result = await decideProposal(token, params.id, scope, item.action_id, "approve");
+                                  return result.answer || "Acción aprobada y ejecutada.";
+                                })
+                              }
+                            >
+                              <i className="pi pi-check" aria-hidden="true" /> Aprobar
+                            </button>
+                            <button
+                              type="button"
+                              className="ds-btn bib-btn bib-btn--danger"
+                              disabled={busy !== null}
+                              onClick={() =>
+                                void run(`reject:${item.action_id}`, async (token) => {
+                                  await decideProposal(token, params.id, scope, item.action_id, "reject");
+                                  return "Propuesta rechazada.";
+                                })
+                              }
+                            >
+                              Rechazar
+                            </button>
+                          </div>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+
                 <section className="ds-panel bib-card" aria-labelledby="rut-notices-title">
                   <header className="bib-card-head">
                     <div>

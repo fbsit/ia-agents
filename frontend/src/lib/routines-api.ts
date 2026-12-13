@@ -15,6 +15,7 @@ export type Routine = {
   active_from: string;
   active_to: string;
   enabled: boolean;
+  can_propose: boolean;
   next_run_at: number | null;
   last_run_at: number | null;
   last_status: string | null;
@@ -41,6 +42,23 @@ export type RoutineRun = {
   finished_at: number | null;
 };
 
+export type Proposal = {
+  action_id: string;
+  origin: "rutina" | "conversacion";
+  routine_id: string | null;
+  tool: string;
+  tool_label: string | null;
+  preview: string;
+  risk: string[];
+  status: "pendiente" | "aprobada" | "rechazada" | "fallida" | "vencida";
+  result: string | null;
+  created_at: number;
+  expires_at: number;
+  decided_at: number | null;
+};
+
+export type Breaker = { paused: boolean; reason: string | null; consecutive_rejections: number; limit_consecutive: number; limit_daily: number };
+
 export type RoutinesOverview = {
   routines: Routine[];
   notifications: RoutineNotification[];
@@ -48,9 +66,11 @@ export type RoutinesOverview = {
   limits: { max_routines: number; max_runs_per_day: number; min_interval_hours: number };
   default_timezone: string;
   agent_tools: boolean;
+  proposals: Proposal[];
+  breaker: Breaker;
 };
 
-export type RoutineInput = Partial<Pick<Routine, "name" | "prompt" | "schedule" | "timezone" | "active_from" | "active_to" | "enabled">>;
+export type RoutineInput = Partial<Pick<Routine, "name" | "prompt" | "schedule" | "timezone" | "active_from" | "active_to" | "enabled" | "can_propose">>;
 
 type Scope = { companyId?: string; orgId?: string };
 
@@ -120,4 +140,15 @@ export function saveRoutineSettings(token: string, agentId: string, scope: Scope
     method: "PUT",
     body: JSON.stringify({ agent_tools: agentTools }),
   });
+}
+
+export function decideProposal(token: string, agentId: string, scope: Scope, actionId: string, decision: "approve" | "reject") {
+  return send<{ status: string; answer: string }>(token, `${base(agentId)}/proposals/${encodeURIComponent(actionId)}/${decision}${query(scope)}`, {
+    method: "POST",
+    body: "{}",
+  });
+}
+
+export function resumeProposals(token: string, agentId: string, scope: Scope) {
+  return send<Breaker>(token, `${base(agentId)}/routines/proposals/resume${query(scope)}`, { method: "POST", body: "{}" });
 }
