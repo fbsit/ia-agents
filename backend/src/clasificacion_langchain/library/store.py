@@ -89,6 +89,10 @@ class LibraryStore:
                 CREATE INDEX IF NOT EXISTS idx_library_contrib_entry ON library_contributions (entry_id, created_at);
                 """
             )
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(library_settings)").fetchall()}
+            if "agent_tools" not in columns:
+                # El propio agente consulta y alimenta su biblioteca como herramientas (opt-in por agente).
+                conn.execute("ALTER TABLE library_settings ADD COLUMN agent_tools INTEGER NOT NULL DEFAULT 0")
 
     def _connect(self) -> sqlite3.Connection:
         conn = dbapi.connect(self.db_path, timeout=10)
@@ -99,20 +103,25 @@ class LibraryStore:
     def settings(self, company_id: str, agent_id: str) -> dict[str, Any]:
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT enabled, review_threshold, updated_at FROM library_settings WHERE agent_id = ? AND company_id = ?",
+                "SELECT enabled, review_threshold, agent_tools, updated_at FROM library_settings WHERE agent_id = ? AND company_id = ?",
                 (agent_id, company_id),
             ).fetchone()
         if row is None:
-            return {"enabled": False, "review_threshold": 0.7, "updated_at": None}
-        return {"enabled": bool(row["enabled"]), "review_threshold": float(row["review_threshold"]), "updated_at": row["updated_at"]}
+            return {"enabled": False, "review_threshold": 0.7, "agent_tools": False, "updated_at": None}
+        return {"enabled": bool(row["enabled"]), "review_threshold": float(row["review_threshold"]),
+                "agent_tools": bool(row["agent_tools"]), "updated_at": row["updated_at"]}
 
-    def save_settings(self, company_id: str, agent_id: str, *, enabled: bool, review_threshold: float) -> dict[str, Any]:
+    def save_settings(self, company_id: str, agent_id: str, *, enabled: bool, review_threshold: float,
+                      agent_tools: bool | None = None) -> dict[str, Any]:
+        if agent_tools is None:
+            agent_tools = self.settings(company_id, agent_id)["agent_tools"]
         now = self.clock()
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM library_settings WHERE agent_id = ?", (agent_id,))
             conn.execute(
-                "INSERT INTO library_settings (agent_id, company_id, enabled, review_threshold, updated_at) VALUES (?, ?, ?, ?, ?)",
-                (agent_id, company_id, 1 if enabled else 0, float(review_threshold), now),
+                "INSERT INTO library_settings (agent_id, company_id, enabled, review_threshold, agent_tools, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (agent_id, company_id, 1 if enabled else 0, float(review_threshold), 1 if agent_tools else 0, now),
             )
         return self.settings(company_id, agent_id)
 

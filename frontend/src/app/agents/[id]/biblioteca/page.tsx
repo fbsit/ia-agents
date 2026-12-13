@@ -112,6 +112,18 @@ export default function AgentLibraryPage() {
       return enabled ? "Biblioteca activa: los developers ya pueden aportar." : "Biblioteca desactivada.";
     });
 
+  const toggleAgentTools = (agentTools: boolean) =>
+    run("settings", async (token) => {
+      await saveLibrarySettings(token, params.id, scope, {
+        enabled: data?.settings.enabled ?? false,
+        review_threshold: data?.settings.review_threshold ?? threshold,
+        agent_tools: agentTools,
+      });
+      return agentTools
+        ? "El agente ya puede buscar en la biblioteca y proponer guardar lo que aprenda (con tu confirmación)."
+        : "El agente ya no usa la biblioteca como herramienta; sigue entrando a su conocimiento.";
+    });
+
   const saveThreshold = () =>
     run("settings", async (token) => {
       await saveLibrarySettings(token, params.id, scope, { enabled: data?.settings.enabled ?? false, review_threshold: threshold });
@@ -263,6 +275,22 @@ export default function AgentLibraryPage() {
                       <i className="pi pi-save" aria-hidden="true" /> Guardar
                     </button>
                   </div>
+                  <div className="bib-row">
+                    <label className="bib-switch">
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        checked={data?.settings.agent_tools ?? false}
+                        disabled={!data || !data.settings.enabled || busy === "settings"}
+                        onChange={(e) => void toggleAgentTools(e.target.checked)}
+                        data-testid="library-agent-tools"
+                      />
+                      <span>El agente consulta la biblioteca y propone guardar lo que aprende</span>
+                    </label>
+                  </div>
+                  <p className="bib-sub">
+                    Busca y lee entradas en cualquier canal. Guardar solo en voz y uso interno, y siempre con tu confirmación.
+                  </p>
                 </section>
 
                 <section className="ds-panel bib-card" aria-labelledby="bib-connect-title">

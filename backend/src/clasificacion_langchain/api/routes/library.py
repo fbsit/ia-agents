@@ -3,7 +3,7 @@ Biblioteca de conocimiento del agente (aportes de developers, clasificados por e
 
 Consola (gateway firmado, /api/internal/ai/...):
 - GET  /agents/{id}/library                               estado: ajustes, tokens, por revisar, publicadas, ultimos aportes
-- PUT  /agents/{id}/library/settings                      {enabled, review_threshold}
+- PUT  /agents/{id}/library/settings                      {enabled, review_threshold, agent_tools?}
 - POST /agents/{id}/library/tokens                        {label} -> token (se muestra UNA vez)
 - POST /agents/{id}/library/tokens/{token_id}/revoke
 - POST /agents/{id}/library/contributions                 {text, project?, author?} aporte manual desde la consola
@@ -36,6 +36,7 @@ public_router = APIRouter(prefix="/public/library", tags=["library"])
 class SettingsPayload(BaseModel):
     enabled: bool
     review_threshold: float = Field(default=0.7, ge=0.0, le=1.0)
+    agent_tools: bool | None = None  # el propio agente consulta y alimenta la biblioteca (None = no cambia)
 
 
 class TokenPayload(BaseModel):
@@ -93,7 +94,8 @@ def library_overview(agent_id: str, request: Request, context: tuple[str, str, s
 def library_settings(agent_id: str, payload: SettingsPayload, request: Request,
                      context: tuple[str, str, str, str] = Depends(internal_context)) -> dict:
     service, agent, _ = _ctx(request, context, agent_id)
-    return service.save_settings(agent, enabled=payload.enabled, review_threshold=payload.review_threshold)
+    return service.save_settings(agent, enabled=payload.enabled, review_threshold=payload.review_threshold,
+                                 agent_tools=payload.agent_tools)
 
 
 @router.post("/agents/{agent_id}/library/tokens")

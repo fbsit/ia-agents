@@ -49,7 +49,7 @@ public class AgentLibraryController {
         @RequestHeader(value = "X-Request-Id", required = false) String requestId
     ) {
         return aiGatewayService.agentProxy(authorization, requestId, companyId, orgId, "PUT", base(agentId) + "/settings",
-            only(body, List.of("enabled", "review_threshold")));
+            only(body, List.of("enabled", "review_threshold", "agent_tools")));
     }
 
     @PostMapping("/agents/{agentId}/library/tokens")

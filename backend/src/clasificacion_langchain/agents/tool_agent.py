@@ -597,6 +597,8 @@ class ToolAgent:
         self.skills = None
         # Fase 26: tareas de codigo en el runner local del dueno (CodingService); las inyecta el runtime.
         self.coding = None
+        # Biblioteca de conocimiento del propio agente (LibraryAgentTools); la inyecta el runtime.
+        self.library = None
 
     @staticmethod
     def session_key(company_id: str, agent_id: str, session_id: str) -> str:
@@ -610,7 +612,21 @@ class ToolAgent:
             tools = []
         tools = tools + self.memory_tools(agent, {tool.name for tool in tools})
         tools = tools + self.skill_tools(agent, {tool.name for tool in tools})
+        tools = tools + self.library_tools(agent, channel, {tool.name for tool in tools})
         return tools + self.coding_tools(agent, channel, {tool.name for tool in tools})
+
+    def library_tools(self, agent: Any, channel: str | None, taken: set[str] | None = None) -> list[AgentTool]:
+        """Biblioteca del agente: buscar y leer en todo canal; guardar solo en canales del dueno (channel=None = confirmacion)."""
+        if self.library is None:
+            return []
+        try:
+            defs = self.library.tool_defs(agent, channel)
+        except Exception as exc:  # noqa: BLE001 - sin biblioteca el chat sigue como siempre
+            logger.warning("library_tools_failed agent_id=%s detail=%s", agent.agent_id, exc)
+            return []
+        return [AgentTool(name=item["name"], kind="library", label=item["label"], description=item["description"],
+                          side_effect=item["side_effect"], params=item["params"], key=item["key"])
+                for item in defs if item["name"] not in (taken or set())]
 
     def coding_tools(self, agent: Any, channel: str | None, taken: set[str] | None = None) -> list[AgentTool]:
         """Fase 26: tareas de codigo. Solo canales del dueno (voice/internal); channel=None = confirmacion de algo ya creado."""
@@ -782,6 +798,11 @@ class ToolAgent:
         elif tool.kind == "coding":
             try:
                 result = self.coding.execute_tool(agent, tool.key, args, session_id) if self.coding is not None else {"ok": False, "error": "Tareas de codigo no disponibles"}
+            except Exception as exc:  # noqa: BLE001
+                result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        elif tool.kind == "library":
+            try:
+                result = self.library.execute_tool(agent, tool.key, args, session_id) if self.library is not None else {"ok": False, "error": "Biblioteca no disponible"}
             except Exception as exc:  # noqa: BLE001
                 result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
         elif tool.kind == "skill":

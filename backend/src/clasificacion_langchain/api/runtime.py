@@ -222,6 +222,10 @@ def build_runtime() -> RuntimeContainer:
         logging.getLogger(__name__).warning("coding_disabled detail=%s", exc)
     try:
         container.library_service = build_library_service(container)
+        if container.agent_service.tool_agent is not None:
+            from clasificacion_langchain.library.agent_tools import LibraryAgentTools
+
+            container.agent_service.tool_agent.library = LibraryAgentTools(container.library_service)
     except Exception as exc:  # noqa: BLE001 - sin biblioteca el chat sigue igual
         import logging
 

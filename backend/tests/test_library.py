@@ -303,3 +303,81 @@ def test_identical_text_is_still_a_duplicate() -> None:
     first = service.submit(agent, text=PROCESS_TEXT, author="ana", source="mcp")["entry"]["entry_id"]
     llm.responses.append(classification(decision="duplicado", target_entry_id=first))
     assert service.submit(agent, text=PROCESS_TEXT + " ", author="carla", source="mcp")["action"] == "duplicado"
+
+
+# ---------------------------------------------------------------- herramientas del propio agente (Jarvis)
+
+CLUBHX_TEXT = (
+    "Proceso de despacho de ClubHx: primero se valida la direccion del cliente, luego se calcula el costo con el "
+    "courier y si supera 50 kilos se cotiza aparte. El limite es de 20 bultos por orden."
+)
+
+
+@dataclass
+class NamedAgent(Agent):
+    name: str = "Jarvis"
+
+
+def build_tools(llm: FakeLlm | None = None) -> tuple[Any, LibraryService, NamedAgent]:
+    from clasificacion_langchain.library.agent_tools import LibraryAgentTools
+
+    service, _agents, _reindexed, _agent = build(llm)
+    agent = NamedAgent()
+    service.store.save_settings(agent.company_id, agent.agent_id, enabled=True, review_threshold=0.7, agent_tools=True)
+    return LibraryAgentTools(service), service, agent
+
+
+def test_agent_tools_are_opt_in_and_save_only_in_owner_channels() -> None:
+    tools, service, agent = build_tools()
+    service.store.save_settings(agent.company_id, agent.agent_id, enabled=True, review_threshold=0.7, agent_tools=False)
+    assert tools.tool_defs(agent, "voice") == []
+    service.store.save_settings(agent.company_id, agent.agent_id, enabled=True, review_threshold=0.7, agent_tools=True)
+    # Guardar ajustes sin indicar agent_tools conserva el valor.
+    service.save_settings(agent, enabled=True, review_threshold=0.8)
+    assert service.store.settings(agent.company_id, agent.agent_id)["agent_tools"] is True
+
+    names = lambda channel: {item["name"] for item in tools.tool_defs(agent, channel)}  # noqa: E731
+    assert names("voice") == {"buscar_en_biblioteca", "leer_entrada_biblioteca", "guardar_en_biblioteca"}
+    assert names(None) == names("voice")  # confirmacion de una accion ya creada
+    assert names("whatsapp") == {"buscar_en_biblioteca", "leer_entrada_biblioteca"}
+    assert names("widget") == {"buscar_en_biblioteca", "leer_entrada_biblioteca"}
+
+
+def test_client_tag_keeps_clients_apart_in_merge_and_search() -> None:
+    llm = FakeLlm()
+    tools, service, agent = build_tools(llm)
+    llm.responses.append(classification(tags=["rezagos"]))
+    cuprum = service.submit(agent, text=PROCESS_TEXT, author="ana", source="mcp", client="Cuprum")
+    assert cuprum["entry"]["tags"][0] == "Cuprum"
+
+    # Aunque el modelo proponga actualizar la entrada de Cuprum, el aporte de ClubHx no la ve como candidata.
+    llm.responses.append(classification(decision="actualizar", target_entry_id=cuprum["entry"]["entry_id"], update_mode="reemplaza",
+                                        title="Despacho ClubHx", system="Despacho", tags=["despacho"]))
+    clubhx = service.submit(agent, text=CLUBHX_TEXT, author="ana", source="mcp", client="ClubHx")
+    assert clubhx["action"] == "publicada" and clubhx["entry"]["entry_id"] != cuprum["entry"]["entry_id"]
+    assert "Cuprum" not in llm.prompts[-1] or cuprum["entry"]["entry_id"] not in llm.prompts[-1]
+
+    found = tools.execute_tool(agent, "library.search", {"consulta": "proceso limite", "cliente": "Cuprum"}, "s1")
+    assert [item["titulo"] for item in found["output"]["resultados"]] == ["Imputacion de rezagos"]
+    missing = tools.execute_tool(agent, "library.search", {"consulta": "facturacion", "cliente": "Cuprum"}, "s1")
+    assert missing["output"]["resultados"] == [] and "otro cliente" in missing["output"]["nota"]
+
+
+def test_agent_reads_long_entries_by_parts_and_saves_through_the_library() -> None:
+    llm = FakeLlm()
+    tools, service, agent = build_tools(llm)
+    long_text = PROCESS_TEXT + " " + ("Detalle adicional del proceso de imputacion. " * 200)
+    llm.responses.append(classification())
+    saved = tools.execute_tool(agent, "library.save", {"texto": long_text, "cliente": "Cuprum"}, "s1")
+    assert saved["ok"] and saved["output"]["action"] == "library.save" and saved["output"]["estado"] == "publicada"
+    entry_id = saved["execution_id"]
+    entry = service.store.entry(agent.company_id, agent.agent_id, entry_id)
+    assert entry["authors"] == ["Jarvis (conversación)"] and "Cuprum" in entry["tags"]
+
+    first = tools.execute_tool(agent, "library.read", {"entry_id": entry_id}, "s1")["output"]
+    assert first["parte"] == 1 and first["partes"] > 1 and first["detalle"] == long_text[:3200]
+    last = tools.execute_tool(agent, "library.read", {"entry_id": entry_id, "parte": 99}, "s1")["output"]
+    assert last["parte"] == first["partes"] and long_text.strip().endswith(last["detalle"])
+
+    short = tools.execute_tool(agent, "library.save", {"texto": "muy corto"}, "s1")
+    assert short["ok"] is False and "corto" in short["error"]

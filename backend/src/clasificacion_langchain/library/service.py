@@ -197,9 +197,10 @@ class LibraryService:
                 return f"{value}/api/public/library/mcp"
         return "http://localhost:8080/api/public/library/mcp"
 
-    def save_settings(self, agent: Any, *, enabled: bool, review_threshold: float) -> dict[str, Any]:
+    def save_settings(self, agent: Any, *, enabled: bool, review_threshold: float, agent_tools: bool | None = None) -> dict[str, Any]:
         threshold = min(1.0, max(0.0, float(review_threshold)))
-        return self.store.save_settings(agent.company_id, agent.agent_id, enabled=enabled, review_threshold=threshold)
+        return self.store.save_settings(agent.company_id, agent.agent_id, enabled=enabled, review_threshold=threshold,
+                                        agent_tools=agent_tools)
 
     def create_token(self, agent: Any, label: str, created_by: str | None) -> dict[str, Any]:
         clean = _clean_line(label, 80)
@@ -221,7 +222,8 @@ class LibraryService:
 
     # ============================================================ aportes
     def submit(self, agent: Any, *, text: str, author: str, source: str, project: str | None = None,
-               rate_key: str | None = None) -> dict[str, Any]:
+               rate_key: str | None = None, client: str | None = None) -> dict[str, Any]:
+        """``client``: cliente o proyecto al que pertenece. Queda como etiqueta y solo se fusiona con entradas de ese cliente."""
         clean = (text or "").strip()
         if len(clean) < MIN_TEXT:
             raise LibraryError(f"El aporte es muy corto (minimo {MIN_TEXT} caracteres)")
@@ -229,13 +231,18 @@ class LibraryService:
             raise LibraryError(f"El aporte es muy largo (maximo {MAX_TEXT} caracteres); dividelo por tema")
         if rate_key:
             self._check_rate(rate_key)
-        project = _clean_line(project, 80) or None
+        client = _clean_line(client, 60) or None
+        project = _clean_line(project, 80) or client
         cid, aid = agent.company_id, agent.agent_id
         settings = self.store.settings(cid, aid)
         published = self.store.entries(cid, aid, statuses=("publicada", "por_revisar"))
+        if client:
+            published = [entry for entry in published if self.belongs_to(entry, client)]
         candidates = self._similar(clean, published, limit=4)
         findings = injection.scan(clean)
         classification, used_llm = self._classify(agent, clean, project, candidates)
+        if client and not any(_fold(tag) == _fold(client) for tag in classification["tags"]):
+            classification["tags"] = [client, *classification["tags"]][:7]
 
         reasons: list[str] = []
         confidence = classification["confidence"]
@@ -384,8 +391,25 @@ class LibraryService:
         return saved
 
     # ============================================================ consulta
-    def search(self, agent: Any, query: str, *, kind: str | None = None, system: str | None = None, limit: int = 8) -> list[dict[str, Any]]:
+    @staticmethod
+    def belongs_to(entry: dict[str, Any], client: str) -> bool:
+        """La entrada es de ese cliente si lo nombra en su sistema o en sus etiquetas."""
+        wanted = tokens(client)
+        return bool(wanted) and wanted <= tokens(" ".join([entry.get("system") or "", *(entry.get("tags") or [])]))
+
+    def clients(self, agent: Any) -> list[str]:
+        """Etiquetas que aparecen en varias entradas publicadas: sirven de pista de clientes y proyectos al LLM."""
+        counts: dict[str, int] = {}
+        for entry in self.store.entries(agent.company_id, agent.agent_id):
+            for tag in {str(tag).strip() for tag in entry.get("tags") or [] if str(tag).strip()}:
+                counts[tag] = counts.get(tag, 0) + 1
+        return [tag for tag, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])) if count >= 2][:15]
+
+    def search(self, agent: Any, query: str, *, kind: str | None = None, system: str | None = None, limit: int = 8,
+               client: str | None = None) -> list[dict[str, Any]]:
         entries = self._filtered(agent, kind, system)
+        if client and client.strip():
+            entries = [entry for entry in entries if self.belongs_to(entry, client)]
         query = (query or "").strip()
         if not query:
             return [self._brief(entry) for entry in entries[:limit]]
