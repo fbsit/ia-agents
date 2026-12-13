@@ -381,3 +381,44 @@ def test_agent_reads_long_entries_by_parts_and_saves_through_the_library() -> No
 
     short = tools.execute_tool(agent, "library.save", {"texto": "muy corto"}, "s1")
     assert short["ok"] is False and "corto" in short["error"]
+
+
+def test_mcp_ask_routes_the_question_to_the_agent_with_titles_as_sources() -> None:
+    llm = FakeLlm()
+    llm.responses.append(classification())
+    service, _, _, agent = build(llm)
+    published = service.submit(agent, text=PROCESS_TEXT, author="ana", source="mcp")
+    entry_id = published["entry"]["entry_id"]
+    token = service.store.resolve_token(service.create_token(agent, "Ana Developer", "user-1")["token"])
+    calls: list[tuple[str, str]] = []
+
+    def ask(agent_: Any, question: str, session_id: str) -> dict[str, Any]:
+        calls.append((question, session_id))
+        return {"answer": "El limite es de 500 registros por lote.",
+                "sources": [f"1712-abc-biblioteca-{entry_id}.md", "manual.pdf", "manual.pdf"]}
+
+    server = LibraryMcpServer(service, lambda agent_id: agent, ask=ask, clock=lambda: 1_797_000_000.0)
+    names = [tool["name"] for tool in server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, token)["result"]["tools"]]
+    assert names[0] == "preguntar" and "subir_conocimiento" in names
+
+    ask_call = lambda args: server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/call",  # noqa: E731
+                                           "params": {"name": "preguntar", "arguments": args}}, token)["result"]
+    result = ask_call({"pregunta": "Cual es el limite por lote?"})
+    payload = json.loads(result["content"][0]["text"])
+    assert result["isError"] is False and "500 registros" in payload["respuesta"]
+    assert payload["fuentes"] == [f"Imputacion de rezagos (biblioteca, entry_id {entry_id})", "manual.pdf"]
+
+    ask_call({"pregunta": "Y por que?"})
+    ask_call({"pregunta": "Otra cosa", "nueva_conversacion": True})
+    sessions = [session for _, session in calls]
+    assert sessions[0] == sessions[1] == f"mcp-{token['token_id']}-20261211" and sessions[2] != sessions[0]
+    assert ask_call({"pregunta": ""})["isError"] is True
+
+    def broken(agent_: Any, question: str, session_id: str) -> dict[str, Any]:
+        raise RuntimeError("sin LLM")
+
+    server.ask = broken
+    assert ask_call({"pregunta": "Hola de nuevo"})["isError"] is True
+    # Sin funcion de preguntar (motor sin chat) la herramienta no se ofrece.
+    plain = LibraryMcpServer(service, lambda agent_id: agent)
+    assert "preguntar" not in [tool["name"] for tool in plain.tools()]
