@@ -202,10 +202,16 @@ class LibraryService:
                 return f"{value}/api/public/library/mcp"
         return "http://localhost:8080/api/public/library/mcp"
 
-    def save_settings(self, agent: Any, *, enabled: bool, review_threshold: float, agent_tools: bool | None = None) -> dict[str, Any]:
+    def save_settings(self, agent: Any, *, enabled: bool, review_threshold: float, agent_tools: bool | None = None,
+                      mcp_library_only: bool | None = None) -> dict[str, Any]:
         threshold = min(1.0, max(0.0, float(review_threshold)))
         return self.store.save_settings(agent.company_id, agent.agent_id, enabled=enabled, review_threshold=threshold,
-                                        agent_tools=agent_tools)
+                                        agent_tools=agent_tools, mcp_library_only=mcp_library_only)
+
+    @staticmethod
+    def is_library_source(source: Any) -> bool:
+        """Documento publicado desde la biblioteca (``biblioteca-<id>.md``), no subido a mano."""
+        return bool(re.search(r"biblioteca-[A-Za-z0-9_-]+\.md$", str(source or "")))
 
     def create_token(self, agent: Any, label: str, created_by: str | None) -> dict[str, Any]:
         clean = _clean_line(label, 80)

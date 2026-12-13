@@ -3,7 +3,7 @@ Biblioteca de conocimiento del agente (aportes de developers, clasificados por e
 
 Consola (gateway firmado, /api/internal/ai/...):
 - GET  /agents/{id}/library                               estado: ajustes, tokens, por revisar, publicadas, ultimos aportes
-- PUT  /agents/{id}/library/settings                      {enabled, review_threshold, agent_tools?}
+- PUT  /agents/{id}/library/settings                      {enabled, review_threshold, agent_tools?, mcp_library_only?}
 - POST /agents/{id}/library/tokens                        {label} -> token (se muestra UNA vez)
 - POST /agents/{id}/library/tokens/{token_id}/revoke
 - POST /agents/{id}/library/contributions                 {text, project?, author?} aporte manual desde la consola
@@ -37,6 +37,7 @@ class SettingsPayload(BaseModel):
     enabled: bool
     review_threshold: float = Field(default=0.7, ge=0.0, le=1.0)
     agent_tools: bool | None = None  # el propio agente consulta y alimenta la biblioteca (None = no cambia)
+    mcp_library_only: bool | None = None  # por MCP responde solo con la biblioteca, no con los demas documentos (None = no cambia)
 
 
 class TokenPayload(BaseModel):
@@ -95,7 +96,7 @@ def library_settings(agent_id: str, payload: SettingsPayload, request: Request,
                      context: tuple[str, str, str, str] = Depends(internal_context)) -> dict:
     service, agent, _ = _ctx(request, context, agent_id)
     return service.save_settings(agent, enabled=payload.enabled, review_threshold=payload.review_threshold,
-                                 agent_tools=payload.agent_tools)
+                                 agent_tools=payload.agent_tools, mcp_library_only=payload.mcp_library_only)
 
 
 @router.post("/agents/{agent_id}/library/tokens")

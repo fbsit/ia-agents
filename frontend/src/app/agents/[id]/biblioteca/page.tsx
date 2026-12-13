@@ -124,6 +124,18 @@ export default function AgentLibraryPage() {
         : "El agente ya no usa la biblioteca como herramienta; sigue entrando a su conocimiento.";
     });
 
+  const toggleMcpLibraryOnly = (libraryOnly: boolean) =>
+    run("settings", async (token) => {
+      await saveLibrarySettings(token, params.id, scope, {
+        enabled: data?.settings.enabled ?? false,
+        review_threshold: data?.settings.review_threshold ?? threshold,
+        mcp_library_only: libraryOnly,
+      });
+      return libraryOnly
+        ? "Las preguntas por MCP ya solo usan la biblioteca; tus demás documentos quedan fuera."
+        : "Las preguntas por MCP usan todo el conocimiento del agente.";
+    });
+
   const saveThreshold = () =>
     run("settings", async (token) => {
       await saveLibrarySettings(token, params.id, scope, { enabled: data?.settings.enabled ?? false, review_threshold: threshold });
@@ -290,6 +302,23 @@ export default function AgentLibraryPage() {
                   </div>
                   <p className="bib-sub">
                     Busca y lee entradas en cualquier canal. Guardar solo en voz y uso interno, y siempre con tu confirmación.
+                  </p>
+                  <div className="bib-row">
+                    <label className="bib-switch">
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        checked={data?.settings.mcp_library_only ?? false}
+                        disabled={!data || !data.settings.enabled || busy === "settings"}
+                        onChange={(e) => void toggleMcpLibraryOnly(e.target.checked)}
+                        data-testid="library-mcp-only"
+                      />
+                      <span>Las preguntas de developers (MCP) solo usan la biblioteca</span>
+                    </label>
+                  </div>
+                  <p className="bib-sub">
+                    Actívalo si el agente también tiene documentos personales que no deben salir por MCP. Apagado, responde con todo su
+                    conocimiento.
                   </p>
                 </section>
 

@@ -383,7 +383,8 @@ public class HttpAiEngineClient implements AiEngineClient {
     public AiAgentChatResponse chatAgent(AiRequestContext context, String agentId, AiAgentChatRequest payload) {
         String uri = buildUri("/internal/ai/agents/" + agentId + "/chat");
         try {
-            return restClient.post()
+            // Un turno con herramientas (hasta 4 rondas, una del PC puede esperar 45 s) pasa los 30 s del timeout normal.
+            return evaluationRestClient.post()
                 .uri(uri)
                 .headers(headers -> enrichHeaders(headers, context))
                 .body(payload)
@@ -615,7 +616,8 @@ public class HttpAiEngineClient implements AiEngineClient {
         String uri = buildUri("/internal/ai" + pathAndQuery);
         HttpMethod httpMethod = HttpMethod.valueOf(method);
         // Fase 25: un turno de voz (transcribir + chat con herramientas + sintetizar) puede pasar los 30 s del timeout normal.
-        RestClient client = pathAndQuery.contains("/voice/") ? evaluationRestClient : restClient;
+        // Confirmar una accion tambien ejecuta herramientas y sigue el turno con el LLM.
+        RestClient client = pathAndQuery.contains("/voice/") || pathAndQuery.contains("/actions/") ? evaluationRestClient : restClient;
         try {
             RestClient.RequestBodySpec spec = client.method(httpMethod)
                 .uri(java.net.URI.create(properties.baseUrl().replaceAll("/+$", "") + uri))

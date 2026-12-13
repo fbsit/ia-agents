@@ -225,8 +225,13 @@ class LibraryMcpServer:
         # Una conversacion por developer y por dia (o nueva si la pide): la memoria del turno queda en esa sesion.
         day = time.strftime("%Y%m%d", time.gmtime(self.clock()))
         session_id = f"mcp-{token['token_id']}-{day}" + (f"-{int(self.clock())}" if arguments.get("nueva_conversacion") else "")
+        from clasificacion_langchain.rag.source_scope import source_scope
+
+        # Opcion del agente: por MCP solo responde con la biblioteca (no con sus documentos personales subidos a mano).
+        library_only = bool(self.service.store.settings(agent.company_id, agent.agent_id).get("mcp_library_only"))
         try:
-            result = self.ask(agent, question, session_id)
+            with source_scope(self.service.is_library_source if library_only else None):
+                result = self.ask(agent, question, session_id)
         except Exception as exc:  # noqa: BLE001 - el error vuelve al cliente MCP como texto
             logger.warning("library_mcp_ask_failed agent_id=%s detail=%s", agent.agent_id, exc)
             return _text(f"El agente no pudo responder: {exc}", is_error=True)

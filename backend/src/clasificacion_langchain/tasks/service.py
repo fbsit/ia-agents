@@ -147,7 +147,7 @@ class TaskService:
         self.agent_loader = agent_loader or (lambda agent_id: agent_service.repository.get_agent(agent_id))
         self.clock = clock
         self.jobs: Any = None
-        self.default_steps = min(HARD_MAX_STEPS, _env_int("TASKS_DEFAULT_STEPS", 12))
+        self.default_steps = min(HARD_MAX_STEPS, _env_int("TASKS_DEFAULT_STEPS", 20))
         self.max_steps = min(HARD_MAX_STEPS, _env_int("TASKS_MAX_STEPS", HARD_MAX_STEPS))
         self.default_budget = max(0.01, _env_float("TASKS_DEFAULT_BUDGET_USD", 0.5))
         self.max_budget = min(HARD_MAX_BUDGET_USD, max(self.default_budget, _env_float("TASKS_MAX_BUDGET_USD", 5.0)))

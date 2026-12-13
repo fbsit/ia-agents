@@ -58,7 +58,7 @@ export type LibraryContribution = {
 };
 
 export type LibraryOverview = {
-  settings: { enabled: boolean; review_threshold: number; agent_tools: boolean; updated_at: number | null };
+  settings: { enabled: boolean; review_threshold: number; agent_tools: boolean; mcp_library_only: boolean; updated_at: number | null };
   counts: Record<"publicada" | "por_revisar" | "descartada", number>;
   kinds: LibraryKind[];
   tokens: LibraryToken[];
@@ -113,7 +113,7 @@ export function getLibrary(token: string, agentId: string, scope: Scope): Promis
   return send(token, `${base(agentId)}${query(scope)}`);
 }
 
-export function saveLibrarySettings(token: string, agentId: string, scope: Scope, settings: { enabled: boolean; review_threshold: number; agent_tools?: boolean }) {
+export function saveLibrarySettings(token: string, agentId: string, scope: Scope, settings: { enabled: boolean; review_threshold: number; agent_tools?: boolean; mcp_library_only?: boolean }) {
   return send<LibraryOverview["settings"]>(token, `${base(agentId)}/settings${query(scope)}`, { method: "PUT", body: JSON.stringify(settings) });
 }
 

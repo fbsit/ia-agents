@@ -497,3 +497,37 @@ def test_forced_review_keeps_a_confident_draft_out_of_the_rag() -> None:
     assert result["action"] == "por_revisar" and reindexed == [] and agents.saved == {}
     entry = service.store.entry(agent.company_id, agent.agent_id, result["entry"]["entry_id"])
     assert entry["review_reasons"][0] == "Borrador de una tarea"
+
+
+def test_mcp_library_only_keeps_personal_documents_out_of_the_answer() -> None:
+    from clasificacion_langchain.rag.schemas import ChunkedDocument
+    from clasificacion_langchain.rag.source_scope import source_allowed
+    from clasificacion_langchain.rag.vector_index import TfidfVectorIndex
+
+    service, _, _, agent = build(None)
+    service.save_settings(agent, enabled=True, review_threshold=0.7)
+    token = service.store.resolve_token(service.create_token(agent, "Ana Developer", "user-1")["token"])
+    chunks = [
+        ChunkedDocument(chunk_id="a", company_id=agent.company_id, source="1712-abc-biblioteca-ent1.md",
+                        text="El limite de rezagos es de 500 registros por lote.", metadata={}, position=0),
+        ChunkedDocument(chunk_id="b", company_id=agent.company_id, source="finanzas-personales.pdf",
+                        text="El limite de mi tarjeta personal es de 500 mil pesos por lote.", metadata={}, position=0),
+    ]
+    index = TfidfVectorIndex.build(chunks)
+    seen: list[list[str]] = []
+
+    def ask(agent_: Any, question: str, session_id: str) -> dict[str, Any]:
+        found = index.search(query="limite por lote", company_id=agent.company_id, top_k=5, min_score=0.0)
+        seen.append(sorted(chunk.source for chunk in found))
+        return {"answer": "ok", "sources": []}
+
+    server = LibraryMcpServer(service, lambda agent_id: agent, ask=ask)
+    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "preguntar", "arguments": {"pregunta": "limite?"}}}
+    server.handle(call, token)
+    assert seen[-1] == ["1712-abc-biblioteca-ent1.md", "finanzas-personales.pdf"]  # por defecto, como siempre
+
+    assert service.save_settings(agent, enabled=True, review_threshold=0.7, mcp_library_only=True)["mcp_library_only"] is True
+    server.handle(call, token)
+    assert seen[-1] == ["1712-abc-biblioteca-ent1.md"]  # solo la biblioteca
+    assert source_allowed("finanzas-personales.pdf")  # el alcance no se escapa fuera de la pregunta
+    assert service.save_settings(agent, enabled=True, review_threshold=0.7)["mcp_library_only"] is True  # None = no cambia
