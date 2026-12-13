@@ -295,20 +295,29 @@ class RoutineService:
         """La accion que propuso la rutina queda pendiente 24 h, solo aprobable con el boton de la bandeja."""
         from clasificacion_langchain.agents import risk
 
-        pending_store = self.agent_service.tool_agent.pending
-        action = pending_store.get(public["action_id"])
+        action = self.queue_proposal(agent, public, origin="rutina", ref_id=routine["routine_id"], title=routine["name"],
+                                     reason=risk.PROPOSAL_REASON, notice_routine_id=routine["routine_id"])
         if action is None:
             return self._close(routine, run_id, "error", "La propuesta no quedo registrada")
-        reasons = [*list(action.get("risk") or []), risk.PROPOSAL_REASON]
-        expires_at = self.clock() + PROPOSAL_TTL_SECONDS
-        pending_store.transition(action["action_id"], "pending", "pending", {"risk": reasons, "expires_at": expires_at, "origin": "routine"})
-        self.store.add_proposal({**action, "risk": reasons, "expires_at": expires_at}, "rutina", routine["routine_id"])
-        self.store.notify(agent.company_id, agent.agent_id, routine["routine_id"], routine["name"],
-                          f"Propone: {action.get('preview') or action.get('tool_label')}\n\nApruébala o recházala en la bandeja "
-                          "(Agente → Rutinas). No se ejecuta sin tu aprobación.")
         logger.info("routine_proposed routine_id=%s action_id=%s", routine["routine_id"], action["action_id"])
         return {**self._close(routine, run_id, "propuso", f"Propuesta: {action.get('tool_label') or action['tool']}"),
                 "action_id": action["action_id"]}
+
+    def queue_proposal(self, agent: Any, public: dict[str, Any], *, origin: str, ref_id: str | None, title: str, reason: str,
+                       notice_routine_id: str | None = None) -> dict[str, Any] | None:
+        """Pasa una accion pendiente (de una rutina o de una tarea) a la bandeja: 24 h, solo con boton, y avisa al dueno."""
+        pending_store = self.agent_service.tool_agent.pending
+        action = pending_store.get(public["action_id"])
+        if action is None:
+            return None
+        reasons = [*list(action.get("risk") or []), reason]
+        expires_at = self.clock() + PROPOSAL_TTL_SECONDS
+        pending_store.transition(action["action_id"], "pending", "pending", {"risk": reasons, "expires_at": expires_at, "origin": "routine"})
+        self.store.add_proposal({**action, "risk": reasons, "expires_at": expires_at}, origin, ref_id)
+        self.store.notify(agent.company_id, agent.agent_id, notice_routine_id, title,
+                          f"Propone: {action.get('preview') or action.get('tool_label')}\n\nApruébala o recházala en la bandeja "
+                          "(Agente → Rutinas). No se ejecuta sin tu aprobación.")
+        return {**action, "risk": reasons, "expires_at": expires_at}
 
     def record_pending(self, action: dict[str, Any]) -> None:
         """Acciones del chat que solo se confirman con boton (sensibles o tras contenido sospechoso): tambien a la bandeja."""
@@ -338,7 +347,7 @@ class RoutineService:
             raise RoutineError(str(exc)) from exc
         status = "aprobada" if decision == "approve" else "rechazada"
         self.store.decide_proposal(action_id, status, getattr(answer, "answer", "") or "", decided_by)
-        if status == "rechazada" and proposal["origin"] == "rutina":
+        if status == "rechazada" and proposal["origin"] in {"rutina", "tarea"}:
             self._register_rejection(agent)
         elif status == "aprobada":
             settings = self.store.settings(agent.company_id, agent.agent_id)

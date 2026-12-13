@@ -1992,7 +1992,11 @@ class AgentService:
         # Fase 18: con herramientas habilitadas y un LLM disponible, function calling nativo.
         if self.tool_agent is not None and llm_available:
             agent_tools = self.tool_agent.tools_for(agent, channel)
-            tool_client = self._tool_client(selected_provider, selected_model, selected_anthropic_model, openai_api_key, anthropic_api_key) if agent_tools else None
+            from clasificacion_langchain.agents.run_limits import current_limits
+
+            run_limit = current_limits()  # una tarea larga pide mas tokens de salida para su borrador
+            tool_client = self._tool_client(selected_provider, selected_model, selected_anthropic_model, openai_api_key, anthropic_api_key,
+                                            max_tokens=run_limit.max_tokens if run_limit is not None else None) if agent_tools else None
             if agent_tools and tool_client is not None:
                 tool_result = self._run_tool_turn(
                     agent=agent, company_id=company_id, message=message, history=history, session_id=clean_session_id,

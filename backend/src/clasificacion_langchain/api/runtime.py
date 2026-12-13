@@ -77,6 +77,7 @@ class RuntimeContainer:
     library_service: Any = None
     routine_service: Any = None
     local_tool_service: Any = None
+    task_service: Any = None
     # Tope de gasto mensual por agente (usage/budget.py).
     budget_service: Any = None
     # Planes, cobro y limites por empresa (billing/).
@@ -252,6 +253,12 @@ def build_runtime() -> RuntimeContainer:
 
         logging.getLogger(__name__).warning("routines_disabled detail=%s", exc)
     try:
+        container.task_service = build_task_service(container)
+    except Exception as exc:  # noqa: BLE001 - sin tareas largas el chat sigue igual
+        import logging
+
+        logging.getLogger(__name__).warning("tasks_disabled detail=%s", exc)
+    try:
         container.skill_service = build_skill_service(container)
     except Exception as exc:  # noqa: BLE001 - sin skills el chat sigue igual
         import logging
@@ -420,6 +427,21 @@ def build_routine_service(container: RuntimeContainer) -> Any:
         agent_service.tool_agent.on_pending = service.record_pending  # acciones solo-boton del chat: tambien a la bandeja
     if container.trigger_runtime is not None:
         container.trigger_runtime.extra_jobs.append(service.sweep)
+    agent_service.agent_deleted_hooks = (*agent_service.agent_deleted_hooks, lambda agent: store.delete_agent(agent.agent_id))
+    return service
+
+
+def build_task_service(container: RuntimeContainer) -> Any:
+    """Tareas largas (etapa 4 de autonomia): plan aprobado, ejecucion con topes en la cola, borrador por revisar."""
+    from clasificacion_langchain.tasks import TaskAgentTools, TaskService, TaskStore
+
+    agent_service = container.agent_service
+    store = TaskStore(sqlite_db_path())
+    service = TaskService(store, agent_service, routines=container.routine_service, library=container.library_service)
+    if container.background_jobs is not None:
+        service.use_jobs(container.background_jobs)
+    if agent_service.tool_agent is not None:
+        agent_service.tool_agent.tasks = TaskAgentTools(service)
     agent_service.agent_deleted_hooks = (*agent_service.agent_deleted_hooks, lambda agent: store.delete_agent(agent.agent_id))
     return service
 

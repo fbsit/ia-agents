@@ -44,7 +44,7 @@ export type RoutineRun = {
 
 export type Proposal = {
   action_id: string;
-  origin: "rutina" | "conversacion";
+  origin: "rutina" | "conversacion" | "tarea";
   routine_id: string | null;
   tool: string;
   tool_label: string | null;

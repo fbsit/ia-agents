@@ -251,7 +251,7 @@ export default function AgentRoutinesPage() {
                         })
                       }
                     />
-                    <span>El agente programa rutinas y lee avisos por conversación</span>
+                    <span>El agente programa rutinas, encarga tareas y lee avisos por conversación</span>
                   </label>
                   <input
                     className="bib-input"
@@ -405,7 +405,7 @@ export default function AgentRoutinesPage() {
                     <div>
                       <h3 id="rut-inbox-title">Bandeja de aprobaciones</h3>
                       <p className="bib-sub">
-                        Acciones propuestas por rutinas o acciones sensibles del chat. Se ejecutan una sola vez y solo con este botón; vencen en 24
+                        Acciones propuestas por rutinas, tareas o acciones sensibles del chat. Se ejecutan una sola vez y solo con este botón; vencen en 24
                         horas.
                       </p>
                     </div>
@@ -438,7 +438,7 @@ export default function AgentRoutinesPage() {
                         <div className="bib-entry-head">
                           <strong>{item.tool_label ?? item.tool}</strong>
                           <span className="bib-pill">{PROPOSAL_STATUS[item.status] ?? item.status}</span>
-                          <span className="bib-pill">{item.origin === "rutina" ? "rutina" : "conversación"}</span>
+                          <span className="bib-pill">{item.origin === "conversacion" ? "conversación" : item.origin}</span>
                         </div>
                         <p className="bib-body">{item.preview}</p>
                         {item.risk.length ? <p className="bib-meta">{item.risk.join(" ")}</p> : null}

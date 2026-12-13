@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-export type ModuleKey = "metrics" | "knowledge" | "evaluacion" | "conversaciones" | "playground" | "herramientas" | "voz" | "memoria" | "biblioteca" | "rutinas" | "setup" | "versiones" | "deploy";
+export type ModuleKey = "metrics" | "knowledge" | "evaluacion" | "conversaciones" | "playground" | "herramientas" | "voz" | "memoria" | "biblioteca" | "rutinas" | "tareas" | "setup" | "versiones" | "deploy";
 
 type AgentModuleTabsProps = {
   agentId: string;
@@ -22,6 +22,7 @@ const MODULES: Array<{ key: ModuleKey; label: string; icon: string; href: string
   { key: "memoria", label: "Memoria", icon: "pi pi-bookmark", href: "memoria" },
   { key: "biblioteca", label: "Biblioteca", icon: "pi pi-book", href: "biblioteca" },
   { key: "rutinas", label: "Rutinas", icon: "pi pi-clock", href: "rutinas" },
+  { key: "tareas", label: "Tareas", icon: "pi pi-briefcase", href: "tareas" },
   { key: "setup", label: "Setup y configuración", icon: "pi pi-sliders-h", href: "setup" },
   { key: "versiones", label: "Versiones", icon: "pi pi-history", href: "versiones" },
   { key: "deploy", label: "Deploy", icon: "pi pi-cloud-upload", href: "deploy" },

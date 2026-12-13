@@ -487,3 +487,13 @@ def test_mcp_channel_only_offers_library_reads_never_connectors_memory_or_code()
     assert {"leer_correos", "buscar_recuerdos", "guardar_en_biblioteca"} <= voice
     # El codigo en el PC del dueno solo se ofrece en sus canales.
     assert "api" not in ALLOWED_CHANNELS and "mcp" not in ALLOWED_CHANNELS
+
+
+def test_forced_review_keeps_a_confident_draft_out_of_the_rag() -> None:
+    llm = FakeLlm()
+    llm.responses.append(classification())
+    service, agents, reindexed, agent = build(llm)
+    result = service.submit(agent, text=PROCESS_TEXT, author="Jarvis (tarea)", source="tarea", force_review="Borrador de una tarea")
+    assert result["action"] == "por_revisar" and reindexed == [] and agents.saved == {}
+    entry = service.store.entry(agent.company_id, agent.agent_id, result["entry"]["entry_id"])
+    assert entry["review_reasons"][0] == "Borrador de una tarea"

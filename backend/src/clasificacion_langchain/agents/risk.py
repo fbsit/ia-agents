@@ -31,10 +31,12 @@ BUTTON_ONLY = {
 # Lista dura para todos los canales. Vacia por defecto: hoy no hay herramientas catastroficas; el mecanismo queda listo.
 NEVER: set[str] = set()
 # Lo que una rutina programada jamas puede proponer.
-NEVER_FROM_ROUTINES = BUTTON_ONLY | {"memory.forget", "coding.task", "coding.query", "routines.create"}
+# (vale tambien para las tareas largas: una tarea no encarga otras ni programa rutinas)
+NEVER_FROM_ROUTINES = BUTTON_ONLY | {"memory.forget", "coding.task", "coding.query", "routines.create", "tasks.create"}
 
 BUTTON_REASON = "Acción sensible (difícil de deshacer): confírmala con el botón, no por voz ni por mensaje."
 PROPOSAL_REASON = "Propuesta de una rutina programada: se aprueba solo con el botón de la bandeja."
+TASK_PROPOSAL_REASON = "Propuesta de una tarea en segundo plano: se aprueba solo con el botón de la bandeja."
 
 
 def action_type(tool: Any) -> str:

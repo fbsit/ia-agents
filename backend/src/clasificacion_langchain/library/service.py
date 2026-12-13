@@ -227,8 +227,11 @@ class LibraryService:
 
     # ============================================================ aportes
     def submit(self, agent: Any, *, text: str, author: str, source: str, project: str | None = None,
-               rate_key: str | None = None, client: str | None = None) -> dict[str, Any]:
-        """``client``: cliente o proyecto al que pertenece. Queda como etiqueta y solo se fusiona con entradas de ese cliente."""
+               rate_key: str | None = None, client: str | None = None, force_review: str | None = None) -> dict[str, Any]:
+        """``client``: cliente o proyecto al que pertenece. Queda como etiqueta y solo se fusiona con entradas de ese cliente.
+
+        ``force_review``: motivo para dejar el aporte siempre por revisar (borradores de tareas: nunca entran solos al RAG).
+        """
         clean = (text or "").strip()
         if len(clean) < MIN_TEXT:
             raise LibraryError(f"El aporte es muy corto (minimo {MIN_TEXT} caracteres)")
@@ -278,7 +281,9 @@ class LibraryService:
                 reasons.append(f"Propone actualizar «{target['title']}» pero el texto se parece poco "
                                f"(similitud {round(similarity * 100)}%): revisa si es el mismo tema")
                 guarded = True
-        needs_review = needs_review or guarded
+        if force_review:
+            reasons.insert(0, force_review)
+        needs_review = needs_review or guarded or bool(force_review)
         if decision == "actualizar":
             if classification["update_mode"] == "complementa":
                 classification["body"] = f"{target['body'].rstrip()}\n\n## Aporte de {author} ({_now_iso()})\n\n{clean}"

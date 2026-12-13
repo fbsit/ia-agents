@@ -355,3 +355,16 @@ Mapped by `AiEngineProperties`.
 
 `schedule` es `{"kind": "daily", "time": "HH:MM", "days": [0..6]}` (0 = lunes) o `{"kind": "interval", "hours": 1..24}`. Spring las proxea en `AgentRoutinesController` y audita crear, editar, borrar y correr.
 
+
+## Tareas largas en segundo plano
+
+| Metodo | Ruta interna | Cuerpo |
+|---|---|---|
+| GET | `/internal/ai/agents/{id}/tasks` | — (tareas recientes, limites, `proposals_paused`) |
+| POST | `/internal/ai/agents/{id}/tasks` | `{request, title?, budget_usd?, max_steps?}` (encarga y pide el plan en segundo plano) |
+| GET | `/internal/ai/agents/{id}/tasks/{task_id}` | — |
+| POST | `/internal/ai/agents/{id}/tasks/{task_id}/approve` | `{budget_usd?, max_steps?}` (aprueba el plan y la encola; solo desde `esperando_aprobacion`) |
+| POST | `/internal/ai/agents/{id}/tasks/{task_id}/reject` | — |
+| POST | `/internal/ai/agents/{id}/tasks/{task_id}/cancel` | — (solo antes de que empiece a ejecutarse) |
+
+Estados: `planificando` → `esperando_aprobacion` (vence a las 24 h) → `en_cola` → `ejecutando` → `terminada` | `incompleta` (llego a un tope) | `propuso` (dejo una propuesta en la bandeja) | `fallida`; ademas `rechazada`, `cancelada`, `vencida`. Spring las proxea en `AgentTasksController` y audita encargar, aprobar, rechazar y cancelar.

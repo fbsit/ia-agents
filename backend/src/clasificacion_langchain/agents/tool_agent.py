@@ -29,7 +29,7 @@ from typing import Any, Callable, Protocol
 
 import httpx
 
-from clasificacion_langchain.analytics.llm_usage import record_llm_failure, record_llm_result, record_tool_call
+from clasificacion_langchain.analytics.llm_usage import current_turn, record_llm_failure, record_llm_result, record_tool_call
 from clasificacion_langchain.connectors.errors import ConnectorError
 from clasificacion_langchain.connectors.store import ConnectorStore
 from clasificacion_langchain.flows.tool_registry import PAGED_TYPES, READ_TYPES, TOOL_SPECS, WRITE_TYPES, ToolArgsError, json_schema, validate_args
@@ -37,6 +37,7 @@ from clasificacion_langchain.flows.tool_registry import PAGED_TYPES, READ_TYPES,
 from clasificacion_langchain import llm_cache
 
 from . import injection, risk
+from .run_limits import current_limits
 from .tool_policies import (
     ToolUsageStore, cap_results, check_limits, clean_limits, clean_output, normalize_display, render_template, summary_for_llm, total_text,
 )
@@ -50,6 +51,8 @@ TOOL_RESULT_MAX_CHARS = 4000
 MCP_CHANNEL = "mcp"  # canal de las preguntas que llegan por el MCP de la biblioteca
 SCHEDULE_CHANNEL = "schedule"  # corridas de rutinas programadas: solo herramientas de lectura
 PROPOSE_CHANNEL = "schedule_propose"  # rutinas que pueden PROPONER acciones: lecturas + escrituras permitidas (quedan pendientes)
+TASK_CHANNEL = "task"  # tareas largas aprobadas (etapa 4): lecturas + escrituras que quedan como propuesta en la bandeja
+TASK_READ_CHANNEL = "task_read"  # tarea con las propuestas pausadas por el disyuntor: solo lectura
 # Fase 26: tambien variantes habladas ("si, dale", "hazlo", "si por favor") que llegan por voz.
 CONFIRM_WORDS = re.compile(
     r"^\s*(s[ií](,?\s*(confirmo|dale|hazlo|por favor|adelante|claro))?|confirmo|confirmar|confirma|confirmado|dale|hazlo|ok|okay|de acuerdo|adelante|procede)[\s.!]*$",
@@ -606,6 +609,8 @@ class ToolAgent:
         self.library = None
         # Rutinas programadas (RoutineAgentTools); las inyecta el runtime.
         self.routines = None
+        # Tareas largas en segundo plano (TaskAgentTools): encargar y consultar; las inyecta el runtime.
+        self.tasks = None
         # Herramientas locales del PC del dueno (LocalToolService): web, paginas y archivos; las inyecta el runtime.
         self.local = None
         # Bandeja de aprobaciones: recibe cada accion pendiente que solo se confirma con boton (la inyecta el runtime).
@@ -629,13 +634,14 @@ class ToolAgent:
         tools = tools + self.skill_tools(agent, {tool.name for tool in tools})
         tools = tools + self.library_tools(agent, channel, {tool.name for tool in tools})
         tools = tools + self.routine_tools(agent, channel, {tool.name for tool in tools})
+        tools = tools + self.task_tools(agent, channel, {tool.name for tool in tools})
         tools = tools + self.local_tools(agent, channel, {tool.name for tool in tools})
         tools = tools + self.coding_tools(agent, channel, {tool.name for tool in tools})
         tools = [tool for tool in tools if risk.tier(tool) != risk.NUNCA]  # lista dura: ni se ofrecen
-        if channel == SCHEDULE_CHANNEL:
+        if channel in {SCHEDULE_CHANNEL, TASK_READ_CHANNEL}:
             # Una rutina corre sin el usuario presente: solo lee. Impuesto aqui, no en el prompt.
             tools = [tool for tool in tools if tool.side_effect == "read"]
-        elif channel == PROPOSE_CHANNEL:
+        elif channel in {PROPOSE_CHANNEL, TASK_CHANNEL}:
             # Puede proponer escrituras (quedan pendientes en la bandeja), salvo las que una rutina nunca propone.
             tools = [tool for tool in tools if tool.side_effect == "read" or risk.allowed_in_routine(tool)]
         return tools
@@ -663,6 +669,19 @@ class ToolAgent:
             logger.warning("routine_tools_failed agent_id=%s detail=%s", agent.agent_id, exc)
             return []
         return [AgentTool(name=item["name"], kind="routines", label=item["label"], description=item["description"],
+                          side_effect=item["side_effect"], params=item["params"], key=item["key"])
+                for item in defs if item["name"] not in (taken or set())]
+
+    def task_tools(self, agent: Any, channel: str | None, taken: set[str] | None = None) -> list[AgentTool]:
+        """Encargar y consultar tareas largas: solo en canales del dueno (voice/internal; channel=None = confirmacion)."""
+        if self.tasks is None:
+            return []
+        try:
+            defs = self.tasks.tool_defs(agent, channel)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("task_tools_failed agent_id=%s detail=%s", agent.agent_id, exc)
+            return []
+        return [AgentTool(name=item["name"], kind="tasks", label=item["label"], description=item["description"],
                           side_effect=item["side_effect"], params=item["params"], key=item["key"])
                 for item in defs if item["name"] not in (taken or set())]
 
@@ -755,11 +774,16 @@ class ToolAgent:
                     self._report_injection(agent, session_id, "conocimiento", taint.suspicious[-1]["findings"])
         by_name = {tool.name: tool for tool in tools}
         step = start_step
+        # Tareas largas (etapa 4): mas pasos, presupuesto y plazo propios; un chat normal no abre limites.
+        limits = current_limits()
         while True:
-            turn = client.complete(system, messages, tools, allow_tools=step < MAX_TOOL_STEPS)
+            allow = limits.allow_more(step) if limits is not None else step < MAX_TOOL_STEPS
+            turn = client.complete(system, messages, tools, allow_tools=allow)
+            if limits is not None:
+                limits.measure(current_turn(), step)
             if turn.stop_reason in {"max_tokens", "refusal"}:
                 logger.warning("agent_tool_turn_stopped agent_id=%s reason=%s step=%s", agent.agent_id, turn.stop_reason, step)
-            if not turn.tool_calls or step >= MAX_TOOL_STEPS:
+            if not turn.tool_calls or not allow:
                 answer = turn.text.strip() or "No pude completar la solicitud con las herramientas disponibles."
                 return ToolTurnResult(answer=answer, tool_calls=executed, display_blocks=displays)
             messages.append({"role": "assistant", "content": turn.text, "tool_calls": turn.tool_calls})
@@ -859,6 +883,11 @@ class ToolAgent:
         elif tool.kind == "routines":
             try:
                 result = self.routines.execute_tool(agent, tool.key, args, session_id) if self.routines is not None else {"ok": False, "error": "Rutinas no disponibles"}
+            except Exception as exc:  # noqa: BLE001
+                result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        elif tool.kind == "tasks":
+            try:
+                result = self.tasks.execute_tool(agent, tool.key, args, session_id) if self.tasks is not None else {"ok": False, "error": "Tareas no disponibles"}
             except Exception as exc:  # noqa: BLE001
                 result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
         elif tool.kind == "library":
@@ -1093,6 +1122,8 @@ class ToolAgent:
 
 def build_system_prompt(*, objective: str | None, tone: str | None, system_rules: str | None, context_block: str, tools: list[AgentTool]) -> str:
     writes = [tool.name for tool in tools if tool.side_effect == "write"]
+    limits = current_limits()
+    max_steps = limits.max_steps if limits is not None else MAX_TOOL_STEPS
     return (
         "Eres un asistente empresarial. Responde SIEMPRE en espanol, claro y breve.\n"
         + injection.SYSTEM_RULE
@@ -1100,7 +1131,7 @@ def build_system_prompt(*, objective: str | None, tone: str | None, system_rules
         f"Tono: {tone or 'profesional y cercano'}.\n"
         f"Reglas del rol: {system_rules or 'Sin reglas adicionales.'}\n"
         "Usa las herramientas solo cuando sean necesarias para cumplir la solicitud; no inventes datos que una herramienta debe obtener.\n"
-        f"En cada mensaje puedes hacer como maximo {MAX_TOOL_STEPS} rondas de llamadas a herramientas; despues debes responder con lo que tengas.\n"
+        f"En cada mensaje puedes hacer como maximo {max_steps} rondas de llamadas a herramientas; despues debes responder con lo que tengas.\n"
         + (f"Las herramientas {', '.join(writes)} modifican datos: el sistema pedira confirmacion al usuario antes de ejecutarlas.\n" if writes else "")
         + "Cuando un resultado diga que ya se mostraron tarjetas al usuario, no repitas esos datos: agrega solo un comentario breve (1-2 oraciones, sin listas ni negritas).\n"
         + "Nunca afirmes un total o una cantidad que la herramienta no devolvio: usa los campos total / total_exacto / total_texto / hay_mas; "
