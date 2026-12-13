@@ -337,3 +337,18 @@ Type reference in Spring: `AiErrorResponse`.
 - `app.ai-engine.shared-secret`
 
 Mapped by `AiEngineProperties`.
+
+## Rutinas programadas y avisos
+
+| Metodo | Ruta interna | Cuerpo |
+|---|---|---|
+| GET | `/internal/ai/agents/{id}/routines` | — (rutinas, avisos recientes, corridas, limites) |
+| POST | `/internal/ai/agents/{id}/routines` | `{name, prompt, schedule, timezone?, active_from?, active_to?, enabled?}` |
+| PUT | `/internal/ai/agents/{id}/routines/{routine_id}` | mismos campos, parcial |
+| DELETE | `/internal/ai/agents/{id}/routines/{routine_id}` | — |
+| POST | `/internal/ai/agents/{id}/routines/{routine_id}/run` | — (corre ahora, en segundo plano) |
+| POST | `/internal/ai/agents/{id}/notifications/claim` | — (el escritorio recoge avisos no entregados) |
+| POST | `/internal/ai/agents/{id}/notifications/{notification_id}/read` | — |
+
+`schedule` es `{"kind": "daily", "time": "HH:MM", "days": [0..6]}` (0 = lunes) o `{"kind": "interval", "hours": 1..24}`. Spring las proxea en `AgentRoutinesController` y audita crear, editar, borrar y correr.
+

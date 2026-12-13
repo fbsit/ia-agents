@@ -249,6 +249,12 @@ export function ConsoleSideNav() {
         isActive: (path) => path.includes(`/agents/${agentId}/biblioteca`),
       },
       {
+        href: withCompanyId(`/agents/${agentId}/rutinas`, companyId),
+        label: "Rutinas",
+        icon: "pi-clock",
+        isActive: (path) => path.includes(`/agents/${agentId}/rutinas`),
+      },
+      {
         href: withCompanyId(`/agents/${agentId}/setup`, companyId),
         label: "Setup",
         icon: "pi-sliders-h",

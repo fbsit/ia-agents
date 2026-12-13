@@ -48,6 +48,7 @@ MAX_TOOL_STEPS = 4
 PENDING_TTL_SECONDS = 600
 TOOL_RESULT_MAX_CHARS = 4000
 MCP_CHANNEL = "mcp"  # canal de las preguntas que llegan por el MCP de la biblioteca
+SCHEDULE_CHANNEL = "schedule"  # corridas de rutinas programadas: solo herramientas de lectura
 # Fase 26: tambien variantes habladas ("si, dale", "hazlo", "si por favor") que llegan por voz.
 CONFIRM_WORDS = re.compile(
     r"^\s*(s[ií](,?\s*(confirmo|dale|hazlo|por favor|adelante|claro))?|confirmo|confirmar|confirma|confirmado|dale|hazlo|ok|okay|de acuerdo|adelante|procede)[\s.!]*$",
@@ -600,6 +601,8 @@ class ToolAgent:
         self.coding = None
         # Biblioteca de conocimiento del propio agente (LibraryAgentTools); la inyecta el runtime.
         self.library = None
+        # Rutinas programadas (RoutineAgentTools); las inyecta el runtime.
+        self.routines = None
 
     @staticmethod
     def session_key(company_id: str, agent_id: str, session_id: str) -> str:
@@ -618,7 +621,25 @@ class ToolAgent:
         tools = tools + self.memory_tools(agent, {tool.name for tool in tools})
         tools = tools + self.skill_tools(agent, {tool.name for tool in tools})
         tools = tools + self.library_tools(agent, channel, {tool.name for tool in tools})
-        return tools + self.coding_tools(agent, channel, {tool.name for tool in tools})
+        tools = tools + self.routine_tools(agent, channel, {tool.name for tool in tools})
+        tools = tools + self.coding_tools(agent, channel, {tool.name for tool in tools})
+        if channel == SCHEDULE_CHANNEL:
+            # Una rutina corre sin el usuario presente: solo lee. Impuesto aqui, no en el prompt.
+            tools = [tool for tool in tools if tool.side_effect == "read"]
+        return tools
+
+    def routine_tools(self, agent: Any, channel: str | None, taken: set[str] | None = None) -> list[AgentTool]:
+        """Programar y consultar rutinas: solo en canales del dueno (voice/internal; channel=None = confirmacion)."""
+        if self.routines is None:
+            return []
+        try:
+            defs = self.routines.tool_defs(agent, channel)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("routine_tools_failed agent_id=%s detail=%s", agent.agent_id, exc)
+            return []
+        return [AgentTool(name=item["name"], kind="routines", label=item["label"], description=item["description"],
+                          side_effect=item["side_effect"], params=item["params"], key=item["key"])
+                for item in defs if item["name"] not in (taken or set())]
 
     def library_tools(self, agent: Any, channel: str | None, taken: set[str] | None = None) -> list[AgentTool]:
         """Biblioteca del agente: buscar y leer en todo canal; guardar solo en canales del dueno (channel=None = confirmacion)."""
@@ -803,6 +824,11 @@ class ToolAgent:
         elif tool.kind == "coding":
             try:
                 result = self.coding.execute_tool(agent, tool.key, args, session_id) if self.coding is not None else {"ok": False, "error": "Tareas de codigo no disponibles"}
+            except Exception as exc:  # noqa: BLE001
+                result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        elif tool.kind == "routines":
+            try:
+                result = self.routines.execute_tool(agent, tool.key, args, session_id) if self.routines is not None else {"ok": False, "error": "Rutinas no disponibles"}
             except Exception as exc:  # noqa: BLE001
                 result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
         elif tool.kind == "library":

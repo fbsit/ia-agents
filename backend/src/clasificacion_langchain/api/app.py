@@ -64,6 +64,7 @@ from .routes.budget import router as budget_router
 from .routes.versions import router as versions_router
 from .routes.billing import public_router as billing_public_router, router as billing_router
 from .routes.library import public_router as library_public_router, router as library_router
+from .routes.routines import router as routines_router
 from .routes.system import router as system_router
 from .routes.tenancy import router as tenancy_router
 from .routes.whatsapp_webhooks import router as whatsapp_webhooks_router
@@ -131,6 +132,7 @@ def create_app() -> FastAPI:
     app.include_router(billing_public_router, prefix=api_prefix)
     app.include_router(library_router, prefix=api_prefix)
     app.include_router(library_public_router, prefix=api_prefix)
+    app.include_router(routines_router, prefix=api_prefix)
 
     # Disparadores por evento (Gmail incremental / push). Slack llega por webhook.
     async def _start_triggers() -> None:

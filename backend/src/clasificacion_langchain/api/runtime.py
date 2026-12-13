@@ -75,6 +75,7 @@ class RuntimeContainer:
     coding_service: Any = None
     # Biblioteca de conocimiento (library/): aportes de developers por MCP.
     library_service: Any = None
+    routine_service: Any = None
     # Tope de gasto mensual por agente (usage/budget.py).
     budget_service: Any = None
     # Planes, cobro y limites por empresa (billing/).
@@ -231,6 +232,12 @@ def build_runtime() -> RuntimeContainer:
 
         logging.getLogger(__name__).warning("library_disabled detail=%s", exc)
     try:
+        container.routine_service = build_routine_service(container)
+    except Exception as exc:  # noqa: BLE001 - sin rutinas el chat sigue igual
+        import logging
+
+        logging.getLogger(__name__).warning("routines_disabled detail=%s", exc)
+    try:
         container.skill_service = build_skill_service(container)
     except Exception as exc:  # noqa: BLE001 - sin skills el chat sigue igual
         import logging
@@ -383,6 +390,23 @@ def build_library_service(container: RuntimeContainer) -> Any:
 
     agent_service.agent_deleted_hooks = (*agent_service.agent_deleted_hooks, lambda agent: store.delete_agent(agent.agent_id))
     return LibraryService(store, agent_service, llm_factory=llm_factory, reindex=reindex)
+
+
+def build_routine_service(container: RuntimeContainer) -> Any:
+    """Rutinas programadas (etapa 1 de autonomia): barrido en el ciclo de disparadores, corrida en la cola de trabajos."""
+    from clasificacion_langchain.routines import RoutineAgentTools, RoutineService, RoutineStore
+
+    agent_service = container.agent_service
+    store = RoutineStore(sqlite_db_path())
+    service = RoutineService(store, agent_service)
+    if container.background_jobs is not None:
+        service.use_jobs(container.background_jobs)
+    if agent_service.tool_agent is not None:
+        agent_service.tool_agent.routines = RoutineAgentTools(service)
+    if container.trigger_runtime is not None:
+        container.trigger_runtime.extra_jobs.append(service.sweep)
+    agent_service.agent_deleted_hooks = (*agent_service.agent_deleted_hooks, lambda agent: store.delete_agent(agent.agent_id))
+    return service
 
 
 def build_index_build_service(container: RuntimeContainer) -> Any:

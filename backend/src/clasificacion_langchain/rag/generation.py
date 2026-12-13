@@ -216,6 +216,10 @@ def channel_length_limits(channel: str | None) -> tuple[int, int]:
         return 560, 4
     if clean_channel == "voice":
         return 480, 4  # ~30 s hablado; el canal de voz ademas limpia markdown antes de leer
+    if clean_channel == "schedule":
+        return 1500, 14  # aviso de una rutina programada (resumen del dia, alertas)
+    if clean_channel == "mcp":
+        return 2400, 24  # respuesta a un developer por el MCP de la biblioteca
     return 700, 4
 
 
