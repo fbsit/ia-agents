@@ -64,6 +64,8 @@ TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "texto": {"type": "string", "description": "Contenido a aportar (40 a 30.000 caracteres)."},
                 "proyecto": {"type": "string", "description": "Proyecto o sistema del que viene (opcional)."},
+                "cliente": {"type": "string", "description": "Cliente al que pertenece, por ejemplo Cuprum (opcional). "
+                            "Queda como etiqueta y evita mezclarlo con otros clientes."},
             },
             "required": ["texto"],
         },
@@ -177,7 +179,8 @@ class LibraryMcpServer:
                 return self._ask(agent, arguments, token)
             if name == "subir_conocimiento":
                 result = self.service.submit(agent, text=str(arguments.get("texto") or ""), author=token["label"], source="mcp",
-                                             project=arguments.get("proyecto"), rate_key=token["token_id"])
+                                             project=arguments.get("proyecto"), rate_key=token["token_id"],
+                                             client=arguments.get("cliente"))
                 logger.info("library_contribution agent_id=%s action=%s author=%s", agent.agent_id, result["action"], token["label"])
                 return _text(result)
             if name == "buscar_conocimiento":

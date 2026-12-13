@@ -226,11 +226,12 @@ def test_tokens_and_mcp_protocol() -> None:
     assert names == ["subir_conocimiento", "buscar_conocimiento", "leer_entrada", "ver_catalogo"]
 
     call = server.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
-                          "params": {"name": "subir_conocimiento", "arguments": {"texto": PROCESS_TEXT}}}, token)
+                          "params": {"name": "subir_conocimiento", "arguments": {"texto": PROCESS_TEXT, "cliente": "Cuprum"}}}, token)
     payload = json.loads(call["result"]["content"][0]["text"])
     assert payload["action"] == "publicada" and call["result"]["isError"] is False
     entry_id = payload["entry"]["entry_id"]
     assert service.store.entry(agent.company_id, agent.agent_id, entry_id)["authors"] == ["Ana Developer"]
+    assert service.store.entry(agent.company_id, agent.agent_id, entry_id)["tags"][0] == "Cuprum"
 
     read = server.handle({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
                           "params": {"name": "leer_entrada", "arguments": {"entry_id": entry_id}}}, token)
