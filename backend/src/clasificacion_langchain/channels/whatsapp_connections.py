@@ -70,6 +70,12 @@ CREATE TABLE IF NOT EXISTS whatsapp_connections (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_wa_conn_phone ON whatsapp_connections (phone_number_id);
 CREATE INDEX IF NOT EXISTS idx_wa_conn_tenant ON whatsapp_connections (company_id, org_id);
+CREATE TABLE IF NOT EXISTS whatsapp_owner_windows (
+    connection_id TEXT NOT NULL,
+    number TEXT NOT NULL,
+    last_inbound_at INTEGER NOT NULL,
+    PRIMARY KEY (connection_id, number)
+);
 CREATE TABLE IF NOT EXISTS whatsapp_processed_messages (
     message_id TEXT PRIMARY KEY,
     connection_id TEXT,
@@ -82,6 +88,23 @@ class WhatsAppConnectionError(ValueError):
     def __init__(self, message: str, status_code: int = 400) -> None:
         super().__init__(message)
         self.status_code = status_code
+
+
+def normalize_numbers(value: Any) -> list[str]:
+    """Numeros de WhatsApp como los manda Meta en ``from``: solo digitos, con codigo de pais (ej. 56912345678)."""
+    items = value if isinstance(value, (list, tuple)) else re.split(r"[,;\n]+", str(value or ""))  # "+56 9 1234 5678" es un solo numero
+    found: list[str] = []
+    for item in items:
+        digits = re.sub(r"\D", "", str(item or ""))
+        if not digits:
+            continue
+        if not 8 <= len(digits) <= 15:
+            raise WhatsAppConnectionError(f"Numero del dueno invalido: {item} (usa el codigo de pais, ej. 56912345678)")
+        if digits not in found:
+            found.append(digits)
+    if len(found) > 5:
+        raise WhatsAppConnectionError("Hasta 5 numeros de dueno por conexion")
+    return found
 
 
 def _hint(value: str) -> str:
@@ -107,6 +130,10 @@ class WhatsAppConnectionStore:
         self._lock = threading.Lock()
         with self._connect() as conn:
             conn.executescript(SCHEMA)
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(whatsapp_connections)").fetchall()}
+            if "owner_numbers" not in columns:
+                # Numeros del dueno del agente: sus mensajes van por el canal del dueno (channels/whatsapp_owner.py).
+                conn.execute("ALTER TABLE whatsapp_connections ADD COLUMN owner_numbers TEXT")
 
     def _connect(self) -> sqlite3.Connection:
         conn = dbapi.connect(self.db_path, timeout=30)
@@ -157,6 +184,19 @@ class WhatsAppConnectionStore:
             conn.execute("DELETE FROM whatsapp_connections WHERE connection_id = ?", (connection_id,))
 
     # ------------------------------------------------------ idempotencia
+    def touch_owner(self, connection_id: str, number: str, now: int | None = None) -> None:
+        """Ultimo mensaje del dueno: Meta solo deja escribirle texto libre dentro de las 24 h siguientes."""
+        with self._lock, self._connect() as conn:
+            conn.execute("DELETE FROM whatsapp_owner_windows WHERE connection_id = ? AND number = ?", (connection_id, number))
+            conn.execute("INSERT INTO whatsapp_owner_windows (connection_id, number, last_inbound_at) VALUES (?, ?, ?)",
+                         (connection_id, number, int(now or _now())))
+
+    def owner_window(self, connection_id: str, number: str) -> int | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT last_inbound_at FROM whatsapp_owner_windows WHERE connection_id = ? AND number = ?",
+                               (connection_id, number)).fetchone()
+        return int(row["last_inbound_at"]) if row else None
+
     def mark_message(self, message_id: str, connection_id: str | None, now: int | None = None) -> bool:
         """True si el mensaje es nuevo (y queda marcado); False si ya se proceso dentro del TTL."""
         now = now or _now()
@@ -223,6 +263,12 @@ class GraphClient:
             raise WhatsAppConnectionError("El archivo supera el tamano maximo", 413)
         return response.content, str(info.get("mime_type") or response.headers.get("content-type") or "audio/ogg")
 
+    def send_buttons(self, phone_number_id: str, to: str, body: str, buttons: list[dict[str, str]]) -> str:
+        """Mensaje con botones de respuesta (hasta 3): el id del boton vuelve en el webhook como button_reply."""
+        result = self._request("POST", f"{phone_number_id}/messages", json=_button_payload(to, body, buttons))
+        messages = result.get("messages") or []
+        return str(messages[0].get("id") or "") if messages and isinstance(messages[0], dict) else ""
+
     def send_text(self, phone_number_id: str, to: str, text: str) -> str:
         payload = {"messaging_product": "whatsapp", "to": to, "type": "text", "text": {"preview_url": False, "body": text}}
         result = self._request("POST", f"{phone_number_id}/messages", json=payload)
@@ -230,6 +276,13 @@ class GraphClient:
         if not messages or not isinstance(messages[0], dict):
             raise WhatsAppConnectionError("Meta no devolvio el id del mensaje", 502)
         return str(messages[0].get("id") or "")
+
+
+def _button_payload(to: str, body: str, buttons: list[dict[str, str]]) -> dict[str, Any]:
+    return {"messaging_product": "whatsapp", "to": to, "type": "interactive",
+            "interactive": {"type": "button", "body": {"text": body[:1024]},
+                            "action": {"buttons": [{"type": "reply", "reply": {"id": item["id"][:256], "title": item["title"][:20]}}
+                                                   for item in buttons[:3]]}}}
 
 
 class WhatsAppConnectionService:
@@ -285,12 +338,16 @@ class WhatsAppConnectionService:
             warnings.append("Sin App Secret: los mensajes entrantes se aceptan con la firma no verificada.")
         if not row.get("agent_id"):
             warnings.append("Ningún agente responde este número.")
+        owners = self.owner_numbers(row)
+        if owners and not secrets_.get("app_secret"):
+            warnings.append("Hay números de dueño pero falta el App Secret: sin firma de Meta no se reconocen como dueño.")
         return {
             "connection_id": row["connection_id"], "provider": "whatsapp", "label": row["label"], "phone_number_id": row["phone_number_id"],
             "business_account_id": row["business_account_id"], "display_phone": row["display_phone"], "verify_token": row["verify_token"],
             "api_version": row["api_version"], "public_base_url": row["public_base_url"], "agent_id": row["agent_id"],
             "secret_hints": hints, "has_access_token": bool(secrets_.get("access_token")), "has_app_secret": bool(secrets_.get("app_secret")),
             "webhook_url": self.webhook_url(row, fallback_base), "legacy_webhook_url": self.legacy_webhook_url(row, fallback_base),
+            "owner_numbers": owners, "owner_mode": bool(owners and secrets_.get("app_secret")),
             "legacy_agent_id": row["legacy_agent_id"], "source": row["source"], "company_id": row["company_id"], "org_id": row["org_id"],
             "created_at": row["created_at"], "updated_at": row["updated_at"],
             "status": {
@@ -360,6 +417,7 @@ class WhatsAppConnectionService:
             bound = self.store.by_agent(agent_id)
             if bound is not None and bound["connection_id"] != (previous or {}).get("connection_id"):
                 raise WhatsAppConnectionError("Ese agente ya responde otro numero de WhatsApp", 409)
+        owners = normalize_numbers(payload["owner_numbers"]) if "owner_numbers" in payload else self.owner_numbers(previous or {})
         values = self.secrets(previous) if previous else {}
         raw_secrets = payload.get("secrets") if isinstance(payload.get("secrets"), dict) else {}
         for name in SECRET_FIELDS:
@@ -376,7 +434,7 @@ class WhatsAppConnectionService:
             "label": (text("label", 120) or (previous or {}).get("label") or "WhatsApp"),
             "phone_number_id": phone, "business_account_id": waba, "display_phone": text("display_phone", 40),
             "verify_token": verify_token, "api_version": api_version, "public_base_url": base.rstrip("/") if base else None,
-            "agent_id": agent_id, "secrets_enc": self._encrypt(values),
+            "agent_id": agent_id, "secrets_enc": self._encrypt(values), "owner_numbers": ",".join(owners) or None,
             "secret_hints_json": json.dumps({name: _hint(value) for name, value in values.items()}),
             "source": (previous or {}).get("source") or source, "legacy_agent_id": (previous or {}).get("legacy_agent_id") or legacy_agent_id,
             "created_by": (previous or {}).get("created_by") or user_id, "created_at": (previous or {}).get("created_at") or now, "updated_at": now,
@@ -387,6 +445,17 @@ class WhatsAppConnectionService:
     def delete(self, connection_id: str, *, company_id: str, org_id: str) -> None:
         self.require(connection_id, company_id=company_id, org_id=org_id)
         self.store.delete(connection_id)
+
+    # ------------------------------------------------------------- dueno
+    @staticmethod
+    def owner_numbers(row: dict[str, Any]) -> list[str]:
+        return [item for item in str(row.get("owner_numbers") or "").split(",") if item]
+
+    def is_owner(self, row: dict[str, Any] | None, number: str) -> bool:
+        """El remitente es el dueno solo si la conexion verifica la firma de Meta (App Secret) y su numero esta en la lista."""
+        if row is None or not number:
+            return False
+        return bool(self.secrets(row).get("app_secret")) and re.sub(r"\D", "", str(number)) in self.owner_numbers(row)
 
     # ----------------------------------------------------------------- Meta
     def client(self, row: dict[str, Any]) -> GraphClient:

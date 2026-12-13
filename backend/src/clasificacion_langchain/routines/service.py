@@ -316,7 +316,9 @@ class RoutineService:
         self.store.add_proposal({**action, "risk": reasons, "expires_at": expires_at}, origin, ref_id)
         self.store.notify(agent.company_id, agent.agent_id, notice_routine_id, title,
                           f"Propone: {action.get('preview') or action.get('tool_label')}\n\nApruébala o recházala en la bandeja "
-                          "(Agente → Rutinas). No se ejecuta sin tu aprobación.")
+                          "(Agente → Rutinas). No se ejecuta sin tu aprobación.",
+                          actions=[{"id": f"apr:{action['action_id']}", "title": "Aprobar"},
+                                   {"id": f"rej:{action['action_id']}", "title": "Rechazar"}])
         return {**action, "risk": reasons, "expires_at": expires_at}
 
     def record_pending(self, action: dict[str, Any]) -> None:

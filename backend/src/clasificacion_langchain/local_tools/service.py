@@ -22,7 +22,7 @@ from .store import LocalToolStore
 
 logger = logging.getLogger(__name__)
 
-ALLOWED_CHANNELS = {None, "voice", "internal", "schedule", "schedule_propose", "task", "task_read"}
+ALLOWED_CHANNELS = {None, "voice", "internal", "mobile", "schedule", "schedule_propose", "task", "task_read"}
 RUNNER_ONLINE_SECONDS = 90
 TOOL_WEB_SEARCH = "local.web_search"
 TOOL_WEB_PAGE = "local.web_page"

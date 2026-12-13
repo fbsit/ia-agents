@@ -17,7 +17,7 @@ from .service import DAY_PRESETS, RoutineError, RoutineNotFound, RoutineService
 TOOL_KEY_CREATE = "routines.create"
 TOOL_KEY_LIST = "routines.list"
 TOOL_KEY_NOTICES = "routines.notices"
-OWNER_CHANNELS = {None, "voice", "internal"}
+OWNER_CHANNELS = {None, "voice", "internal", "mobile"}
 
 
 class RoutineAgentTools:

@@ -44,23 +44,29 @@ def handle_webhook_payload(runtime, agent, payload: dict, expected_phone: str, s
             service.store.update(row["connection_id"], last_inbound_at=int(time.time()))
         if agent is None:
             continue
+        # El dueno del agente (numero en la conexion + firma de Meta verificada): su asistente, no un cliente.
+        is_owner = getattr(service, "is_owner", None)
+        owner = bool(is_owner(row, incoming.from_number)) if callable(is_owner) else False
         is_audio = incoming.message_type in {"audio", "voice"} and bool(incoming.media_id)
-        if not is_audio and (incoming.message_type != "text" or not incoming.text.strip()):
+        is_button = owner and incoming.message_type == "button"
+        if not is_audio and not is_button and (incoming.message_type != "text" or not incoming.text.strip()):
             continue
         if jobs is not None and jobs.durable and INBOUND_JOB_KIND in jobs.handlers:
             jobs.submit(INBOUND_JOB_KIND, company_id=agent.company_id, agent_id=agent.agent_id, payload={
                 "agent_id": agent.agent_id, "company_id": agent.company_id, "expected_phone": expected_phone,
                 "connection_id": row["connection_id"] if row is not None else None, "incoming": asdict(incoming),
+                "owner": owner,
             })
             queued += 1
             continue
-        if process_incoming(runtime, agent, incoming, expected_phone):
+        if process_incoming(runtime, agent, incoming, expected_phone, owner=owner):
             sent += 1
     return {"status": "ok", "processed": processed, "sent": sent, "queued": queued, "statuses": statuses}
 
 
-def process_incoming(runtime, agent, incoming: IncomingWhatsAppMessage, expected_phone: str) -> bool:
+def process_incoming(runtime, agent, incoming: IncomingWhatsAppMessage, expected_phone: str, owner: bool = False) -> bool:
     """Responde un mensaje entrante (en el webhook o en el worker). True si la respuesta quedo aceptada o en reintento."""
+    incoming.phone_number_id = incoming.phone_number_id or expected_phone
     if incoming.message_type in {"audio", "voice"} and not incoming.text:
         text = _transcribe_audio(runtime, agent, incoming, expected_phone)
         if not text:
@@ -68,6 +74,13 @@ def process_incoming(runtime, agent, incoming: IncomingWhatsAppMessage, expected
                                        text="No pude escuchar bien tu audio. ¿Me lo puedes escribir?", agent_id=agent.agent_id,
                                        session_id=incoming.session_id)
         incoming.text = text
+    if owner:
+        from clasificacion_langchain.channels.whatsapp_connections import get_service
+        from clasificacion_langchain.channels.whatsapp_owner import handle_owner_message
+
+        service = get_service()
+        row = service.store.by_phone(incoming.phone_number_id) if service is not None else None
+        return handle_owner_message(runtime, agent, incoming, row)
     # Si una persona ya tomo esta conversacion (ver /conversations/{id}/takeover),
     # el bot no responde: solo se registra el mensaje entrante para que la
     # persona lo vea en la consola.
@@ -139,6 +152,7 @@ def register_inbound_job(runtime) -> None:
         if agent is None or agent.company_id != payload.get("company_id"):
             logger.info("whatsapp_inbound_job_skipped agent_id=%s reason=agent_not_found", payload.get("agent_id"))
             return
-        process_incoming(runtime, agent, IncomingWhatsAppMessage(**payload["incoming"]), payload.get("expected_phone") or "")
+        process_incoming(runtime, agent, IncomingWhatsAppMessage(**payload["incoming"]), payload.get("expected_phone") or "",
+                         owner=bool(payload.get("owner")))
 
     jobs.register(INBOUND_JOB_KIND, handle)

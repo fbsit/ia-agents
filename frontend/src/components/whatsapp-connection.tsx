@@ -33,6 +33,7 @@ type Draft = {
   api_version: string;
   public_base_url: string;
   agent_id: string;
+  owner_numbers: string;
   access_token: string;
   app_secret: string;
 };
@@ -85,6 +86,7 @@ function toDraft(item: WhatsAppConnection | null, defaults: WhatsAppConnectionsP
     api_version: item?.api_version ?? defaults?.api_version ?? "v23.0",
     public_base_url: item?.public_base_url ?? "",
     agent_id: item?.agent_id ?? "",
+    owner_numbers: (item?.owner_numbers ?? []).join(", "),
     access_token: "",
     app_secret: "",
   };
@@ -136,7 +138,7 @@ export function WhatsAppConnections({ org, canManage }: { org: Tenant; canManage
       if (draft.app_secret.trim()) secrets.app_secret = draft.app_secret.trim();
       const body = {
         label: draft.label, phone_number_id: draft.phone_number_id, business_account_id: draft.business_account_id, display_phone: draft.display_phone,
-        verify_token: draft.verify_token, api_version: draft.api_version, public_base_url: draft.public_base_url, agent_id: draft.agent_id, secrets,
+        verify_token: draft.verify_token, api_version: draft.api_version, public_base_url: draft.public_base_url, agent_id: draft.agent_id, owner_numbers: draft.owner_numbers, secrets,
       };
       const saved = draft.id ? await updateWhatsAppConnection(token, scope, draft.id, body) : await createWhatsAppConnection(token, scope, body);
       setDraft(null);
@@ -192,6 +194,9 @@ export function WhatsAppConnections({ org, canManage }: { org: Tenant; canManage
         {field("api_version", "Versión de Graph API", { mono: true, placeholder: data?.defaults.api_version })}
         {field("public_base_url", "URL pública del motor (opcional)", { wide: true, placeholder: data?.defaults.public_base_url || "https://xxxx.trycloudflare.com",
           help: "Base pública que Meta puede alcanzar (dominio o túnel ngrok / trycloudflare). Vacío = la configurada en el servidor." })}
+        {field("owner_numbers", "Números del dueño (opcional)", { wide: true, placeholder: "+56 9 1234 5678",
+          help: "Desde estos números le hablas a tu asistente: sus herramientas, tu memoria, botones para aprobar y avisos al celular. "
+            + "Los demás números siguen siendo clientes. Solo funciona con App Secret (Meta firma cada mensaje). Varios: sepáralos con coma." })}
         <div className="tc-field">
           <div className="tc-field-head"><label htmlFor="wa-agent">Agente que responde</label></div>
           <select id="wa-agent" className="tc-input" value={draft.agent_id} onChange={(e) => setDraft({ ...draft, agent_id: e.target.value })}>
@@ -257,6 +262,15 @@ export function WhatsAppConnections({ org, canManage }: { org: Tenant; canManage
             </header>
             <dl className="cc-facts">
               <div><dt>Agente que responde</dt><dd className={item.agent_id ? "is-ok" : "is-warn"}>{item.agent_name ?? (item.agent_id ? item.agent_id : "ninguno")}</dd></div>
+              {item.owner_numbers?.length ? (
+                <div>
+                  <dt>Dueño (tu asistente)</dt>
+                  <dd className={item.owner_mode ? "is-ok" : "is-warn"}>
+                    {item.owner_numbers.map((n) => `+${n}`).join(", ")}
+                    {item.owner_mode ? "" : " · falta el App Secret"}
+                  </dd>
+                </div>
+              ) : null}
               <div><dt>Verificado por Meta</dt><dd className={item.status.verified_at ? "is-ok" : "is-warn"}>{when(item.status.verified_at)}</dd></div>
               <div><dt>Último mensaje recibido</dt><dd>{when(item.status.last_inbound_at)}{signature ? <span className={signature.tone}> · {signature.label}</span> : null}</dd></div>
               <div><dt>Último envío</dt><dd className={item.status.last_send_error ? "is-error" : ""}>{item.status.last_send_error ? `Error: ${item.status.last_send_error}` : when(item.status.last_send_at)}</dd></div>

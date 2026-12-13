@@ -67,6 +67,14 @@ def parse_whatsapp_messages(
                     if not isinstance(text_block, dict):
                         continue
                     text = str(text_block.get("body", "")).strip()
+                elif message_type == "interactive":
+                    # Boton de respuesta de un mensaje interactivo: el id que pusimos al enviarlo (aprobar, rechazar...).
+                    block = item.get("interactive", {})
+                    reply = block.get("button_reply") if isinstance(block, dict) else None
+                    if not isinstance(reply, dict) or not str(reply.get("id") or "").strip():
+                        continue
+                    message_type = "button"
+                    text = str(reply.get("id")).strip()
                 elif message_type in {"audio", "voice"}:
                     media_block = item.get("audio", {})
                     if not isinstance(media_block, dict):

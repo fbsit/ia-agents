@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 TOOL_KEY_SEARCH = "library.search"
 TOOL_KEY_READ = "library.read"
 TOOL_KEY_SAVE = "library.save"
-WRITE_CHANNELS = {"voice", "internal"}
+WRITE_CHANNELS = {"voice", "internal", "mobile"}
 READ_PAGE_CHARS = 3200
 
 

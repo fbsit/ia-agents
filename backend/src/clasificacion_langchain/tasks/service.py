@@ -276,7 +276,8 @@ class TaskService:
             return {"status": "omitida"}
         self._notify(agent, f"Plan listo: {task['title']}",
                      f"{plan}\n\nPresupuesto: {task['budget_usd']:.2f} USD, hasta {task['max_steps']} pasos. "
-                     "Apruébalo o recházalo en Agente → Tareas; no empiezo sin tu aprobación.")
+                     "Apruébalo o recházalo en Agente → Tareas; no empiezo sin tu aprobación.",
+                     actions=self._plan_buttons(task))
         return {"status": "esperando_aprobacion"}
 
     def _tool_catalog(self, agent: Any) -> str:
@@ -582,7 +583,8 @@ class TaskService:
             raise TaskError("La tarea ya no espera un plan")
         self._notify(agent, f"Plan listo: {task['title']}",
                      f"{text[:3000]}\n\nLo preparo Claude Code en tu PC. Apruébalo o recházalo en Agente → Tareas; no empiezo sin tu "
-                     "aprobación.")
+                     "aprobación.",
+                     actions=self._plan_buttons(task))
         return self.get(agent, task_id)
 
     def local_result(self, agent: Any, task_id: str, runner_id: str, *, ok: bool, result: str, cost_usd: Any = None,
@@ -636,11 +638,15 @@ class TaskService:
             return 0.0
 
     # ------------------------------------------------------------ apoyo
-    def _notify(self, agent: Any, title: str, body: str) -> None:
+    @staticmethod
+    def _plan_buttons(task: dict[str, Any]) -> list[dict[str, str]]:
+        return [{"id": f"tap:{task['task_id']}", "title": "Aprobar plan"}, {"id": f"trj:{task['task_id']}", "title": "Rechazar"}]
+
+    def _notify(self, agent: Any, title: str, body: str, actions: list[dict[str, str]] | None = None) -> None:
         if self.routines is None:
             return
         try:
-            self.routines.store.notify(agent.company_id, agent.agent_id, None, title[:120], body)
+            self.routines.store.notify(agent.company_id, agent.agent_id, None, title[:120], body, actions=actions)
         except Exception as exc:  # noqa: BLE001
             logger.warning("agent_task_notify_failed agent_id=%s detail=%s", agent.agent_id, exc)
 

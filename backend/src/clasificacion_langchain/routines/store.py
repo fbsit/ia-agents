@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import json
 import sqlite3
 import threading
@@ -18,6 +20,8 @@ class RoutineStore:
         self.db_path = str(db_path)
         self.clock = clock
         self._lock = threading.Lock()
+        # Quienes reciben cada aviso al crearse (p. ej. el WhatsApp del dueno): fn(company_id, agent_id, title, body, actions).
+        self.listeners: list[Any] = []
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             conn.executescript(
@@ -289,12 +293,19 @@ class RoutineStore:
         return [dict(row) for row in rows]
 
     # ------------------------------------------------------------ avisos
-    def notify(self, company_id: str, agent_id: str, routine_id: str | None, title: str, body: str) -> dict[str, Any]:
+    def notify(self, company_id: str, agent_id: str, routine_id: str | None, title: str, body: str,
+               actions: list[dict[str, str]] | None = None) -> dict[str, Any]:
+        """Aviso al dueno. ``actions``: botones para decidir desde el celular ([{id, title}], ver channels/whatsapp_owner.py)."""
         notification_id = uuid.uuid4().hex
         with self._lock, self._connect() as conn:
             conn.execute("INSERT INTO agent_notifications (notification_id, company_id, agent_id, routine_id, title, body, status, created_at) "
                          "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                          (notification_id, company_id, agent_id, routine_id, title[:120], body[:6000], "nueva", self.clock()))
+        for listener in list(self.listeners):
+            try:
+                listener(company_id, agent_id, title[:120], body[:6000], actions)
+            except Exception:  # noqa: BLE001 - el aviso ya quedo guardado; el canal extra es un plus
+                logging.getLogger(__name__).warning("agent_notification_listener_failed agent_id=%s", agent_id, exc_info=True)
         return self.notifications(company_id, agent_id, limit=1)[0]
 
     def notifications(self, company_id: str, agent_id: str, limit: int = 30) -> list[dict[str, Any]]:

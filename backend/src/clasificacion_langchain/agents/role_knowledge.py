@@ -54,12 +54,19 @@ VOICE_RUNTIME_NOTE = (
 )
 
 
+MOBILE_RUNTIME_NOTE = (
+    " Le escribes a tu dueno por WhatsApp desde su celular: respuestas claras y directas, en parrafos cortos o listas "
+    "breves; sin tablas ni encabezados markdown (WhatsApp no los muestra). Si una accion necesita su confirmacion, "
+    "el sistema le muestra botones: no le pidas que escriba 'si'."
+)
+
+
 def role_for_channel(channel: str | None) -> str:
     normalized = (channel or "api").strip().lower()
     if "whatsapp" in normalized:
         return "whatsapp_seller"
-    if normalized == "voice":
-        return "personal_assistant"
+    if normalized in {"voice", "mobile"}:
+        return "personal_assistant"  # mobile: el dueno por WhatsApp (channels/whatsapp_owner.py)
     return "web_support_seller"
 
 
@@ -102,6 +109,9 @@ def build_role_context(agent: AgentRecord, channel: str | None) -> RoleContext:
         runtime_context = re.sub(r"Canal actual: [\w-]+\.", "Canal actual: voice.", runtime_context) + VOICE_RUNTIME_NOTE
     elif channel_name.lower() == "voice":
         runtime_context += VOICE_RUNTIME_NOTE
+    elif channel_name.lower() == "mobile":
+        # Sin la nota de voz del asistente personal: aqui se lee, no se escucha.
+        runtime_context = "Canal actual: WhatsApp del dueno. Rol operativo: asistente personal (no comercial)." + MOBILE_RUNTIME_NOTE
 
     from clasificacion_langchain.rag.generation import channel_length_limits
 

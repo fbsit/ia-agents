@@ -19,7 +19,7 @@ from .store import CodingStore
 TOOL_KEY_TASK = "coding.task"
 TOOL_KEY_QUERY = "coding.query"
 TOOL_KEY_STATUS = "coding.status"
-ALLOWED_CHANNELS = {None, "voice", "internal"}  # canales del dueno; nunca api, mcp, whatsapp ni widget
+ALLOWED_CHANNELS = {None, "voice", "internal", "mobile"}  # canales del dueno; nunca api, mcp, whatsapp ni widget
 RUNNER_ONLINE_SECONDS = 90
 MODES = {"implementar": "Hace el cambio en una rama nueva y corre las validaciones",
          "revisar": "Solo lee y analiza el codigo, sin modificar nada",

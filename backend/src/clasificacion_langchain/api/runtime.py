@@ -248,6 +248,7 @@ def build_runtime() -> RuntimeContainer:
         logging.getLogger(__name__).warning("local_tools_disabled detail=%s", exc)
     try:
         container.routine_service = build_routine_service(container)
+        _attach_owner_whatsapp(container)
     except Exception as exc:  # noqa: BLE001 - sin rutinas el chat sigue igual
         import logging
 
@@ -411,6 +412,16 @@ def build_library_service(container: RuntimeContainer) -> Any:
 
     agent_service.agent_deleted_hooks = (*agent_service.agent_deleted_hooks, lambda agent: store.delete_agent(agent.agent_id))
     return LibraryService(store, agent_service, llm_factory=llm_factory, reindex=reindex)
+
+
+def _attach_owner_whatsapp(container: RuntimeContainer) -> None:
+    """Los avisos del agente tambien llegan al WhatsApp del dueno (channels/whatsapp_owner.py), dentro de su ventana de 24 h."""
+    from clasificacion_langchain.channels.whatsapp_connections import get_service
+    from clasificacion_langchain.channels.whatsapp_owner import OwnerNotifier
+
+    service = get_service()
+    if service is not None and container.routine_service is not None:
+        container.routine_service.store.listeners.append(OwnerNotifier(service))
 
 
 def build_routine_service(container: RuntimeContainer) -> Any:

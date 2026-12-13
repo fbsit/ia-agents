@@ -17,7 +17,7 @@ from .service import TaskError, TaskNotFound, TaskService
 
 TOOL_KEY_CREATE = "tasks.create"
 TOOL_KEY_LIST = "tasks.list"
-OWNER_CHANNELS = {None, "voice", "internal"}
+OWNER_CHANNELS = {None, "voice", "internal", "mobile"}
 
 
 class TaskAgentTools:

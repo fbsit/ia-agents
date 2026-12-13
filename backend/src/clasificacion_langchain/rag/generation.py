@@ -210,6 +210,8 @@ def tune_answer_style(answer: str, query: str | None = None) -> str:
 def channel_length_limits(channel: str | None) -> tuple[int, int]:
     """(max_chars, max_lines) del canal: la misma tabla que aplica enforce_channel_response_contract."""
     clean_channel = (channel or "").strip().lower()
+    if clean_channel == "mobile":
+        return 3500, 45  # el dueno por WhatsApp (un mensaje admite 4096 caracteres)
     if "whatsapp" in clean_channel:
         return 420, 3
     if clean_channel in {"web", "widget_web", "widget_public"}:
