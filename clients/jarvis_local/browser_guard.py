@@ -8,17 +8,27 @@ import sys
 from urllib.parse import urlparse
 
 
+# En sitios "leer" (sitio:leer) tambien se niegan las direcciones que redactan o actuan (Gmail: view=cm, compose, act=...).
+WRITE_MARKERS = ("view=cm", "compose", "act=", "mailto:", "tf=cm", "/send", "send=", "draft")
+
+
+def _deny(reason: str) -> dict:
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}
+
+
 def decide(payload: dict, allowed: list[str]) -> dict | None:
     url = str((payload.get("tool_input") or {}).get("url") or "").strip()
-    if not url:
-        return None  # una pestana vacia no navega a ninguna parte
+    if not url or url in {"back", "forward"}:
+        return None  # una pestana vacia o el historial no salen del sitio
     parsed = urlparse(url if "://" in url else f"https://{url}")
     host = (parsed.hostname or "").lower()
-    ok = parsed.scheme in {"http", "https"} and any(host == site or host.endswith("." + site) for site in allowed)
-    if ok:
-        return None
-    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                   "permissionDecisionReason": f"Sitio no permitido para el navegador de Jarvis: {host or url}"}}
+    sites = {item.split(":")[0]: item.endswith(":leer") for item in allowed}
+    match = next((site for site in sites if host == site or host.endswith("." + site)), None)
+    if parsed.scheme not in {"http", "https"} or match is None:
+        return _deny(f"Sitio no permitido para el navegador de Jarvis: {host or url}")
+    if sites[match] and any(marker in url.lower() for marker in WRITE_MARKERS):
+        return _deny("Modo solo lectura: esa direccion redacta o actua; solo se puede leer")
+    return None
 
 
 def main() -> None:

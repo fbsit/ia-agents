@@ -74,7 +74,9 @@ class LocalToolService:
                  "claude_code": bool(capabilities.get("claude_code")), "youtube": bool(capabilities.get("youtube")),
                  # Sitios donde Jarvis puede actuar en el Chrome real del dueno (Claude in Chrome); los fija el PC.
                  "browser_sites": sorted({str(item).strip().lower() for item in (capabilities.get("browser_sites") or [])
-                                          if _SITE.match(str(item).strip().lower())})[:10]}
+                                          if _SITE.match(str(item).strip().lower())})[:10],
+                 "browser_read_only": sorted({str(item).strip().lower() for item in (capabilities.get("browser_read_only") or [])
+                                              if _SITE.match(str(item).strip().lower())})[:10]}
         self.store.heartbeat(agent.company_id, agent.agent_id, runner_id, str(label or runner_id)[:80], clean)
         return {"ok": True, "capabilities": clean}
 
@@ -92,7 +94,7 @@ class LocalToolService:
     def capabilities(self, agent: Any) -> dict[str, Any]:
         now = self.clock()
         merged = {"web": False, "browser": False, "folders": set(), "online": False, "claude_code": False, "youtube": False,
-                  "browser_sites": set()}
+                  "browser_sites": set(), "browser_read_only": set()}
         for runner in self.store.runners(agent.company_id, agent.agent_id):
             if now - runner["last_seen"] > RUNNER_ONLINE_SECONDS:
                 continue
@@ -103,9 +105,11 @@ class LocalToolService:
             merged["claude_code"] = merged["claude_code"] or bool(caps.get("claude_code"))
             merged["youtube"] = merged["youtube"] or bool(caps.get("youtube"))
             merged["browser_sites"] |= set(caps.get("browser_sites") or [])
+            merged["browser_read_only"] |= set(caps.get("browser_read_only") or [])
             merged["folders"] |= set(caps.get("folders") or [])
         merged["folders"] = sorted(merged["folders"])
         merged["browser_sites"] = sorted(merged["browser_sites"])
+        merged["browser_read_only"] = sorted(merged["browser_read_only"] & set(merged["browser_sites"]))
         return merged
 
     # ------------------------------------------------------------ agente
@@ -163,9 +167,11 @@ class LocalToolService:
         if caps["browser_sites"] and channel in LIVE_OWNER_CHANNELS:
             tools.append({
                 "name": "usar_navegador", "key": TOOL_BROWSER, "label": "Usar el navegador", "side_effect": "read",
-                "description": ("Hace una tarea corta en el Chrome real del usuario (clics, leer, ver algo), solo en estos sitios: "
-                                f"{', '.join(caps['browser_sites'])}. No inicia sesion, no compra, no publica ni envia nada. "
-                                "Para poner musica usa poner_en_youtube. Tarda hasta 2 minutos."),
+                "description": ("Hace una tarea corta en el Chrome real del usuario, con sus sesiones abiertas, solo en estos sitios: "
+                                + "; ".join(f"{site} ({'solo lectura: abrir y leer' if site in caps['browser_read_only'] else 'clics y lectura'})"
+                                            for site in caps["browser_sites"])
+                                + ". En mail.google.com lee y busca correos del usuario (bandeja, no leidos, de un remitente, de un tema). "
+                                "Nunca envia, borra ni responde nada. Para poner musica usa poner_en_youtube. Tarda hasta 2 minutos."),
                 "params": [{"name": "sitio", "type": "enum", "required": True, "enum": caps["browser_sites"],
                             "description": "Sitio donde trabajar"},
                            {"name": "instruccion", "type": "string", "required": True,
