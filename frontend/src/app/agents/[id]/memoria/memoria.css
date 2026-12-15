@@ -989,3 +989,8 @@
 .mm-rest .mm-off-note i {
   color: var(--ds-cyan);
 }
+
+.mm-view {
+  margin: 4px 0 12px;
+  align-self: flex-start;
+}

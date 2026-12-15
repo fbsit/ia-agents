@@ -28,6 +28,9 @@ import {
   saveMemoryConfig,
 } from "@/lib/memory-api";
 import { readSession } from "@/lib/session";
+import { KnowledgeMap } from "@/components/knowledge-map";
+import { memoryToMap } from "@/lib/memory-map";
+import "../knowledge/knowledge-map.css";
 import { MemorySettings } from "./memory-settings";
 
 const MODES: Array<{ key: MemoryConfig["mode"]; label: string; hint: string; icon: string }> = [
@@ -96,6 +99,8 @@ export default function AgentMemoryPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [memoryView, setMemoryView] = useState<"list" | "graph">("list");
+  const [focusTopic, setFocusTopic] = useState<string | null>(null);
 
   const token = () => {
     const session = readSession();
@@ -422,8 +427,30 @@ export default function AgentMemoryPage() {
                       </div>
                     ) : null}
 
-                    {detail.groups.length === 0 ? <p className="mm-empty">No hay memorias activas.</p> : null}
-                    {detail.groups.map((group) => (
+                    {detail.groups.length === 0 ? <p className="mm-empty">No hay memorias activas.</p> : (
+                      <div className="km-seg mm-view" role="group" aria-label="Cómo ver los recuerdos">
+                        <button type="button" aria-pressed={memoryView === "list"} onClick={() => setMemoryView("list")}>
+                          <i className="pi pi-list" aria-hidden="true" /> Lista
+                        </button>
+                        <button type="button" aria-pressed={memoryView === "graph"} onClick={() => setMemoryView("graph")}>
+                          <i className="pi pi-share-alt" aria-hidden="true" /> Grafo por tópico
+                        </button>
+                      </div>
+                    )}
+                    {memoryView === "graph" && detail.groups.length ? (
+                      <KnowledgeMap
+                        data={memoryToMap(detail.items)}
+                        loading={false}
+                        error=""
+                        onRetry={() => undefined}
+                        highlightSource={focusTopic}
+                        onFocusSource={setFocusTopic}
+                        title="Mapa de memoria"
+                        subtitle="Lo que el agente recuerda de esta persona, agrupado por tópico. Los enlaces unen recuerdos del mismo tema o que nombran a la misma persona."
+                        itemLabel="Recuerdos"
+                      />
+                    ) : null}
+                    {memoryView === "list" && detail.groups.map((group) => (
                       <section key={group.type} className="mm-type" aria-label={group.label}>
                         <h4>
                           {group.label} <span className="mm-count">{group.count}</span>

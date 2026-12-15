@@ -1152,6 +1152,10 @@ export type KnowledgeMapProps = {
   highlightSource: string | null;
   onFocusSource: (source: string | null) => void;
   className?: string;
+  /** Textos del encabezado: el mapa tambien dibuja la memoria del agente (sin dimensiones ni backend). */
+  title?: string;
+  subtitle?: string;
+  itemLabel?: string;
 };
 
 /* ---------- Vista global por temas ---------- */
@@ -1329,7 +1333,7 @@ function TopicOverview({
 
 type Mode = "topics" | "graph" | "3d";
 
-export function KnowledgeMap({ data, loading, error, onRetry, highlightSource, onFocusSource, className }: KnowledgeMapProps) {
+export function KnowledgeMap({ data, loading, error, onRetry, highlightSource, onFocusSource, className, title, subtitle, itemLabel }: KnowledgeMapProps) {
   const [mode, setMode] = useState<Mode>("graph");
   const [legendCluster, setLegendCluster] = useState<number | null>(null);
   // Tema fijado desde la vista "Temas" con "Ver en el grafo"; el hover de la leyenda tiene prioridad.
@@ -1419,15 +1423,15 @@ export function KnowledgeMap({ data, loading, error, onRetry, highlightSource, o
   }
 
   return (
-    <section className={`ds-panel km-card${className ? ` ${className}` : ""}`} aria-label="Mapa de conocimiento del índice">
+    <section className={`ds-panel km-card${className ? ` ${className}` : ""}`} aria-label={title ?? "Mapa de conocimiento del índice"}>
       <header className="km-head">
         <div className="km-title">
           <span className="km-title-icon" aria-hidden="true">
             <i className="pi pi-sitemap" />
           </span>
           <div>
-            <h2>Mapa de conocimiento</h2>
-            <p>Lo que el agente tiene en memoria, agrupado por tópico.</p>
+            <h2>{title ?? "Mapa de conocimiento"}</h2>
+            <p>{subtitle ?? "Lo que el agente tiene en memoria, agrupado por tópico."}</p>
           </div>
         </div>
         <div className="km-seg" role="group" aria-label="Tipo de visualización">
@@ -1448,7 +1452,7 @@ export function KnowledgeMap({ data, loading, error, onRetry, highlightSource, o
 
       <ul className="km-stats" aria-label="Estadísticas del índice">
         <li className="km-stat">
-          Fragmentos <strong>{data ? nf.format(data.total_chunks) : "—"}</strong>
+          {itemLabel ?? "Fragmentos"} <strong>{data ? nf.format(data.total_chunks) : "—"}</strong>
         </li>
         <li className="km-stat">
           Tópicos <strong>{data ? nf.format(data.clusters.length) : "—"}</strong>
@@ -1456,12 +1460,16 @@ export function KnowledgeMap({ data, loading, error, onRetry, highlightSource, o
         <li className="km-stat">
           Enlaces <strong>{data ? nf.format(data.edges.length) : "—"}</strong>
         </li>
-        <li className="km-stat">
-          Dimensiones <strong>{data && data.dimensions ? nf.format(data.dimensions) : "—"}</strong>
-        </li>
-        <li className="km-stat">
-          Backend <strong>{backendName}</strong>
-        </li>
+        {data?.backend ? (
+          <>
+            <li className="km-stat">
+              Dimensiones <strong>{data.dimensions ? nf.format(data.dimensions) : "—"}</strong>
+            </li>
+            <li className="km-stat">
+              Backend <strong>{backendName}</strong>
+            </li>
+          </>
+        ) : null}
         {loading && data ? (
           <li className="km-stat" aria-live="polite">
             <i className="pi pi-spin pi-spinner" aria-hidden="true" /> Actualizando
