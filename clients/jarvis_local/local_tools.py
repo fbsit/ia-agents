@@ -392,7 +392,15 @@ READ_GUIDES = {
                         "https://mail.google.com/mail/u/0/#search/<terminos> (los terminos con + en vez de espacios, y operadores "
                         "como from:, subject:, is:unread, newer_than:2d). Para abrir un correo, navega a su enlace (lo ves con "
                         "read_page o find)."),
+    "outlook.office.com": ("\n- Outlook: la bandeja esta en https://outlook.office.com/mail/inbox y cada correo tiene su enlace (lo ves con "
+                           "read_page o find). Sin teclado no puedes escribir en el buscador: para encontrar algo, revisa la bandeja y "
+                           "las carpetas. Si pide iniciar sesion, avisa que no hay sesion abierta."),
+    "outlook.live.com": ("\n- Outlook: la bandeja esta en https://outlook.live.com/mail/0/inbox y cada correo tiene su enlace (lo ves con "
+                         "read_page o find). Sin teclado no puedes escribir en el buscador. Si pide iniciar sesion, avisa que no hay "
+                         "sesion abierta."),
 }
+READ_START = {"mail.google.com": "https://mail.google.com/mail/u/0/#inbox", "outlook.office.com": "https://outlook.office.com/mail/inbox",
+              "outlook.live.com": "https://outlook.live.com/mail/0/inbox"}
 
 
 def browser_task(config: dict[str, Any], instruction: str, site: str, start_url: str | None = None,
@@ -409,8 +417,8 @@ def browser_task(config: dict[str, Any], instruction: str, site: str, start_url:
     start = start_url if start_url and urlparse(start_url).hostname and _site_of(urlparse(start_url).hostname) in allowed else home
     run = runner or _run_browser_claude
     if read_only:
-        if site == "mail.google.com" and not start_url:
-            start = "https://mail.google.com/mail/u/0/#inbox"
+        if site in READ_START and not start_url:
+            start = READ_START[site]
         prompt = READ_RULES.format(instruccion=text, sitio=site, inicio=start, guia=READ_GUIDES.get(site, ""))
         result = run(prompt, [site], read_only=True)
         return {"sitio": site, "modo": "solo lectura", "inicio": start, "resultado": str(result or "").strip()[:4000] or "Listo."}

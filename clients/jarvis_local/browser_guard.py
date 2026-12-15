@@ -9,7 +9,9 @@ from urllib.parse import urlparse
 
 
 # En sitios "leer" (sitio:leer) tambien se niegan las direcciones que redactan o actuan (Gmail: view=cm, compose, act=...).
-WRITE_MARKERS = ("view=cm", "compose", "act=", "mailto:", "tf=cm", "/send", "send=", "draft")
+WRITE_MARKERS = ("view=cm", "compose", "act=", "mailto:", "tf=cm", "/send", "send=", "draft",
+                 # Outlook: redactar, responder y reenviar por enlace directo
+                 "/deeplink/", "action=reply", "action=forward", "/reply", "/forward")
 
 
 def _deny(reason: str) -> dict:

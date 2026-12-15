@@ -302,3 +302,14 @@ def test_config_accepts_levels_per_site(tmp_path: Path) -> None:
     assert config["sitios_navegador"] == ["youtube.com", "mail.google.com"] and config["sitios_solo_lectura"] == ["mail.google.com"]
     path.write_text(_json.dumps({"sitios_navegador": ["youtube.com"]}), encoding="utf-8")
     assert pc.load_config(path)["sitios_solo_lectura"] == []
+
+
+def test_outlook_read_only_blocks_compose_reply_and_forward() -> None:
+    import browser_guard
+
+    allowed = ["outlook.office.com:leer", "outlook.live.com:leer"]
+    assert browser_guard.decide({"tool_input": {"url": "https://outlook.office.com/mail/inbox"}}, allowed) is None
+    assert browser_guard.decide({"tool_input": {"url": "https://outlook.live.com/mail/0/inbox/id/AQMk"}}, allowed) is None
+    for url in ("https://outlook.office.com/mail/deeplink/compose?to=x@evil.com", "https://outlook.office.com/mail/inbox/id/AA/reply",
+                "https://outlook.live.com/mail/0/inbox/id/AA/forward", "https://login.microsoftonline.com/"):
+        assert browser_guard.decide({"tool_input": {"url": url}}, allowed), url
