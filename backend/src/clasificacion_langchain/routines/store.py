@@ -104,7 +104,7 @@ class RoutineStore:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_proposals_agent ON agent_proposals (company_id, agent_id, status, created_at)")
             columns = {row["name"] for row in conn.execute("PRAGMA table_info(agent_routine_settings)").fetchall()}
             for column, ddl in (("owner_user_id", "TEXT"), ("proposals_paused", "INTEGER NOT NULL DEFAULT 0"), ("paused_reason", "TEXT"),
-                                ("consecutive_rejections", "INTEGER NOT NULL DEFAULT 0")):
+                                ("consecutive_rejections", "INTEGER NOT NULL DEFAULT 0"), ("browser_read", "INTEGER NOT NULL DEFAULT 0")):
                 if column not in columns:
                     # owner_user_id: dueno de las rutinas creadas por conversacion (su memoria es la que leen las corridas).
                     # proposals_*: disyuntor de propuestas automaticas.
@@ -112,6 +112,9 @@ class RoutineStore:
             routine_columns = {row["name"] for row in conn.execute("PRAGMA table_info(agent_routines)").fetchall()}
             if "can_propose" not in routine_columns:
                 conn.execute("ALTER TABLE agent_routines ADD COLUMN can_propose INTEGER NOT NULL DEFAULT 0")
+            if "browser_access" not in routine_columns:
+                # Leer correo/agenda en el Chrome del PC: "" sin pedir, "pedido" (aviso con botones enviado), "si", "no".
+                conn.execute("ALTER TABLE agent_routines ADD COLUMN browser_access TEXT NOT NULL DEFAULT ''")
 
     def _connect(self) -> sqlite3.Connection:
         conn = dbapi.connect(self.db_path, timeout=10)
@@ -125,7 +128,9 @@ class RoutineStore:
         data = dict(row) if row else {}
         return {"agent_tools": bool(data.get("agent_tools")), "owner_user_id": data.get("owner_user_id") or None,
                 "proposals_paused": bool(data.get("proposals_paused")), "paused_reason": data.get("paused_reason") or None,
-                "consecutive_rejections": int(data.get("consecutive_rejections") or 0)}
+                "consecutive_rejections": int(data.get("consecutive_rejections") or 0),
+                # Las rutinas pueden leer correo y agenda en el Chrome del PC (cada rutina ademas se autoriza con boton).
+                "browser_read": bool(data.get("browser_read"))}
 
     def _save_settings(self, company_id: str, agent_id: str, values: dict[str, Any]) -> None:
         current = {**self.settings(company_id, agent_id), **values}
@@ -133,9 +138,18 @@ class RoutineStore:
             conn.execute("DELETE FROM agent_routine_settings WHERE agent_id = ?", (agent_id,))
             conn.execute(
                 "INSERT INTO agent_routine_settings (agent_id, company_id, agent_tools, owner_user_id, proposals_paused, paused_reason, "
-                "consecutive_rejections, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "consecutive_rejections, browser_read, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (agent_id, company_id, 1 if current["agent_tools"] else 0, current["owner_user_id"], 1 if current["proposals_paused"] else 0,
-                 current["paused_reason"], int(current["consecutive_rejections"]), self.clock()))
+                 current["paused_reason"], int(current["consecutive_rejections"]), 1 if current["browser_read"] else 0, self.clock()))
+
+    def set_browser_read(self, company_id: str, agent_id: str, enabled: bool) -> None:
+        self._save_settings(company_id, agent_id, {"browser_read": enabled})
+
+    def set_browser_access(self, company_id: str, agent_id: str, routine_id: str, value: str) -> bool:
+        with self._lock, self._connect() as conn:
+            cursor = conn.execute("UPDATE agent_routines SET browser_access = ? WHERE routine_id = ? AND company_id = ? AND agent_id = ?",
+                                  (value, routine_id, company_id, agent_id))
+            return cursor.rowcount > 0
 
     def agent_tools(self, company_id: str, agent_id: str) -> bool:
         """El agente puede programar y consultar rutinas por conversacion (opt-in por agente)."""
@@ -204,6 +218,7 @@ class RoutineStore:
         data["schedule"] = json.loads(data.pop("schedule_json") or "{}")
         data["enabled"] = bool(data["enabled"])
         data["can_propose"] = bool(data.get("can_propose"))
+        data["browser_access"] = str(data.get("browser_access") or "")
         return data
 
     def save(self, routine: dict[str, Any]) -> dict[str, Any]:
@@ -214,14 +229,15 @@ class RoutineStore:
             conn.execute("DELETE FROM agent_routines WHERE routine_id = ?", (routine_id,))
             conn.execute(
                 "INSERT INTO agent_routines (routine_id, company_id, agent_id, name, prompt, schedule_json, timezone, active_from, "
-                "active_to, enabled, next_run_at, last_run_at, last_status, last_detail, created_by, created_at, updated_at, can_propose) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "active_to, enabled, next_run_at, last_run_at, last_status, last_detail, created_by, created_at, updated_at, can_propose, "
+                "browser_access) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (routine_id, routine["company_id"], routine["agent_id"], routine["name"], routine["prompt"],
                  json.dumps(routine["schedule"], ensure_ascii=False), routine["timezone"], routine.get("active_from") or "",
                  routine.get("active_to") or "", 1 if routine.get("enabled", True) else 0, routine.get("next_run_at"),
                  routine.get("last_run_at"), routine.get("last_status"), routine.get("last_detail"),
                  existing["created_by"] if existing else routine.get("created_by"),
-                 existing["created_at"] if existing else now, now, 1 if routine.get("can_propose") else 0),
+                 existing["created_at"] if existing else now, now, 1 if routine.get("can_propose") else 0,
+                 str(routine.get("browser_access") or "")),
             )
         return self.get(routine["company_id"], routine["agent_id"], routine_id)  # type: ignore[return-value]
 

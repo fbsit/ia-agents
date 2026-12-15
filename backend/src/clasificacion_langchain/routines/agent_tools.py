@@ -65,11 +65,19 @@ class RoutineAgentTools:
                     schedule: dict[str, Any] = {"kind": "interval", "hours": args["cada_horas"]}
                 else:
                     schedule = {"kind": "daily", "time": str(args.get("hora") or ""), "days": args.get("dias") or "todos"}
-                routine = self.service.create(agent, {"name": args.get("nombre"), "prompt": args.get("instruccion"),
-                                                      "schedule": schedule}, created_by=f"{agent.name} (conversación)")
+                prompt = str(args.get("instruccion") or "")
+                # El dueno confirmo esta rutina en su canal: si lee correo o agenda y la lectura en el navegador esta
+                # activada, queda autorizada (no se le vuelve a preguntar con boton).
+                browser = self.service.store.settings(agent.company_id, agent.agent_id)["browser_read"] and self.service.needs_browser(prompt)
+                routine = self.service.create(agent, {"name": args.get("nombre"), "prompt": prompt, "schedule": schedule,
+                                                      "browser_access": "si" if browser else ""},
+                                              created_by=f"{agent.name} (conversación)")
+                lectura = (" Leerá tu correo y agenda en tu Chrome, solo lectura." if browser else
+                           " Ojo: las rutinas aún no pueden leer tu correo ni tu agenda; actívalo en Agente → Rutinas ('leer en el navegador')."
+                           if self.service.needs_browser(prompt) else "")
                 return {"ok": True, "execution_id": routine["routine_id"],
                         "output": {"ok": True, "action": "routines.create",
-                                   "resumen": f"Rutina «{routine['name']}» programada: {routine['schedule_label']}.",
+                                   "resumen": f"Rutina «{routine['name']}» programada: {routine['schedule_label']}.{lectura}",
                                    "rutina": routine["name"]}}
             if key == TOOL_KEY_LIST:
                 routines = self.service.store.list(agent.company_id, agent.agent_id)

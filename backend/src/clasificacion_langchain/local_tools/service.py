@@ -7,11 +7,14 @@ Herramientas locales del PC del dueno (etapa 3 de autonomia): manos tipadas, sin
   listar_archivos y leer_archivo. Todas de LECTURA en esta etapa. Las guardas finales (rutas dentro de la carpeta, sin
   enlaces que escapen, sin archivos sensibles, sin IPs privadas) se aplican en el PC, donde estan los archivos.
 - El resultado vuelve como contenido externo: el ToolAgent lo marca como datos y busca inyecciones.
-- Solo en canales del dueno (voice/internal) y en rutinas (schedule): nunca en whatsapp, widget, api ni mcp.
+- Solo en canales del dueno (voice/internal/mobile) y en rutinas (schedule): nunca en whatsapp, widget, api ni mcp. Correo y
+  agenda en el Chrome del PC: en vivo, o en una rutina autorizada por el dueno (routine_browser_read).
 """
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import logging
 import os
 import re
@@ -31,10 +34,29 @@ TOOL_READ_FILE = "local.read_file"
 TOOL_YOUTUBE = "local.youtube_play"
 TOOL_BROWSER = "local.browser_task"
 TOOL_MAIL = "local.mail_read"  # atajo de usar_navegador para el correo: un modelo chico lo reconoce mejor
-TOOLS = {TOOL_WEB_SEARCH, TOOL_WEB_PAGE, TOOL_LIST_FILES, TOOL_READ_FILE, TOOL_YOUTUBE, TOOL_BROWSER, TOOL_MAIL}
+TOOL_CALENDAR = "local.calendar_read"  # igual que el correo, pero en el calendario del sitio
+TOOLS = {TOOL_WEB_SEARCH, TOOL_WEB_PAGE, TOOL_LIST_FILES, TOOL_READ_FILE, TOOL_YOUTUBE, TOOL_BROWSER, TOOL_MAIL, TOOL_CALENDAR}
 MAIL_ACCOUNTS = {"gmail": "mail.google.com", "outlook_trabajo": "outlook.office.com", "outlook_personal": "outlook.live.com"}
+CALENDAR_ACCOUNTS = {"google": "calendar.google.com", "outlook_trabajo": "outlook.office.com", "outlook_personal": "outlook.live.com"}
 # Claude Code con la extension de Chrome en el PC: tarda mas que una herramienta normal.
-SLOW_TOOLS = {TOOL_YOUTUBE, TOOL_BROWSER, TOOL_MAIL}
+SLOW_TOOLS = {TOOL_YOUTUBE, TOOL_BROWSER, TOOL_MAIL, TOOL_CALENDAR}
+# Canales de rutinas: leen correo y agenda en el Chrome solo si el dueno lo activo y autorizo esa rutina.
+ROUTINE_CHANNELS = {"schedule", "schedule_propose"}
+_ROUTINE_BROWSER: contextvars.ContextVar[bool] = contextvars.ContextVar("routine_browser_read", default=False)
+
+
+@contextlib.contextmanager
+def routine_browser_read(enabled: bool):
+    """Durante la corrida de una rutina autorizada: ofrece revisar_correo y revisar_agenda (solo lectura)."""
+    token = _ROUTINE_BROWSER.set(bool(enabled))
+    try:
+        yield
+    finally:
+        _ROUTINE_BROWSER.reset(token)
+
+
+def browser_read_channel(channel: str | None) -> bool:
+    return channel in LIVE_OWNER_CHANNELS or (channel in ROUTINE_CHANNELS and _ROUTINE_BROWSER.get())
 _SITE = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)+$")
 # Poner musica o un video en el PC: solo cuando el dueno lo pide en vivo (nunca rutinas ni tareas en segundo plano).
 LIVE_OWNER_CHANNELS = {None, "voice", "internal", "mobile"}
@@ -167,7 +189,7 @@ class LocalToolService:
                             "description": "Que poner, por ejemplo 'guaracha' o 'Los Prisioneros El baile de los que sobran'"}],
             })
         accounts = [name for name, site in MAIL_ACCOUNTS.items() if site in caps["browser_read_only"]]
-        if accounts and channel in LIVE_OWNER_CHANNELS:
+        if accounts and browser_read_channel(channel):
             tools.append({
                 "name": "revisar_correo", "key": TOOL_MAIL, "label": "Revisar correo", "side_effect": "read",
                 "description": ("Revisa el correo del usuario (Gmail y/o Outlook) en su PC, en modo solo lectura: bandeja, no leidos, "
@@ -178,6 +200,19 @@ class LocalToolService:
                             "description": "gmail, outlook_trabajo (Microsoft 365) u outlook_personal (Hotmail/Outlook.com)"},
                            {"name": "pedido", "type": "string", "required": True,
                             "description": "Que revisar, por ejemplo 'no leidos de hoy' o 'correos de ClubHx de esta semana'"}],
+            })
+        calendars = [name for name, site in CALENDAR_ACCOUNTS.items() if site in caps["browser_read_only"]]
+        if calendars and browser_read_channel(channel):
+            tools.append({
+                "name": "revisar_agenda", "key": TOOL_CALENDAR, "label": "Revisar agenda", "side_effect": "read",
+                "description": ("Revisa la agenda del usuario (Google Calendar y/o calendario de Outlook) en su PC, en modo solo lectura: "
+                                "reuniones y eventos de hoy, manana, la semana o un dia puntual, con hora, titulo, lugar y asistentes. "
+                                "Usala SIEMPRE que pida ver su agenda, calendario o reuniones. Nunca crea, mueve ni cancela eventos. "
+                                f"Tarda unos 20 segundos. Calendarios disponibles: {', '.join(calendars)}."),
+                "params": [{"name": "calendario", "type": "enum", "required": True, "enum": calendars,
+                            "description": "google, outlook_trabajo (Microsoft 365) u outlook_personal (Hotmail/Outlook.com)"},
+                           {"name": "pedido", "type": "string", "required": True,
+                            "description": "Que revisar, por ejemplo 'reuniones de hoy' o 'que tengo el jueves'"}],
             })
         if caps["browser_sites"] and channel in LIVE_OWNER_CHANNELS:
             tools.append({
@@ -203,7 +238,7 @@ class LocalToolService:
             return {"ok": False, "error": str(exc)}
         if not self.capabilities(agent)["online"]:
             return {"ok": False, "error": "El PC del usuario esta desconectado: abre Jarvis en el escritorio"}
-        job_key = TOOL_BROWSER if key == TOOL_MAIL else key  # el PC lo corre como una tarea de navegador de solo lectura
+        job_key = TOOL_BROWSER if key in {TOOL_MAIL, TOOL_CALENDAR} else key  # el PC lo corre como una tarea de navegador de solo lectura
         job_id = self.store.create(agent.company_id, agent.agent_id, session_id, job_key, clean)
         deadline = self.clock() + (_slow_timeout() if key in SLOW_TOOLS else _timeout())
         while self.clock() < deadline:
@@ -237,6 +272,12 @@ class LocalToolService:
                 raise LocalToolError("Esa cuenta de correo no esta disponible en el PC")
             request = re.sub(r"\s+", " ", str(args.get("pedido") or "")).strip() or "los no leidos mas recientes"
             return {"sitio": site, "instruccion": f"Revisa mi correo: {request[:400]}"}
+        if key == TOOL_CALENDAR:
+            site = CALENDAR_ACCOUNTS.get(str(args.get("calendario") or "").strip().lower())
+            if site is None or site not in caps["browser_read_only"]:
+                raise LocalToolError("Ese calendario no esta disponible en el PC")
+            request = re.sub(r"\s+", " ", str(args.get("pedido") or "")).strip() or "lo de hoy y manana"
+            return {"sitio": site, "instruccion": f"Revisa mi agenda: {request[:400]}", "vista": "agenda"}
         if key == TOOL_BROWSER:
             site = str(args.get("sitio") or "").strip().lower()
             if site not in caps["browser_sites"]:

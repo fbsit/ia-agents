@@ -36,6 +36,9 @@ DEFAULT_TIMEZONE = "America/Santiago"
 DAY_NAMES = ["lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo"]
 DAY_PRESETS = {"todos": [0, 1, 2, 3, 4, 5, 6], "lunes_a_viernes": [0, 1, 2, 3, 4], "fines_de_semana": [5, 6]}
 _TIME = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+# Rutinas que leen correo o agenda: con la lectura en el navegador activada, piden autorizacion (boton) una vez.
+NEEDS_BROWSER = re.compile(r"\b(correos?|mails?|e-?mails?|bandeja|outlook|gmail|inbox|agenda|calendario|reuni[oó]n(es)?)\b", re.IGNORECASE)
+BROWSER_ACCESS = {"", "pedido", "si", "no"}
 
 RUN_INSTRUCTIONS = (
     "\n\n---\nEsta es una rutina programada que corre sola, sin el usuario presente. Solo tienes herramientas de lectura: "
@@ -167,6 +170,7 @@ class RoutineService:
                 "runs": self.store.runs(agent.company_id, agent.agent_id, limit=20),
                 "limits": {"max_routines": self.max_routines, "max_runs_per_day": self.max_runs_per_day, "min_interval_hours": 1},
                 "agent_tools": self.store.agent_tools(agent.company_id, agent.agent_id),
+                "browser_read": self.store.settings(agent.company_id, agent.agent_id)["browser_read"],
                 "proposals": self.store.proposals(agent.company_id, agent.agent_id),
                 "breaker": self.breaker(agent),
                 "default_timezone": DEFAULT_TIMEZONE}
@@ -174,6 +178,30 @@ class RoutineService:
     def set_agent_tools(self, agent: Any, enabled: bool, owner_user_id: str | None = None) -> dict[str, Any]:
         self.store.set_agent_tools(agent.company_id, agent.agent_id, enabled, owner_user_id)
         return {"agent_tools": self.store.agent_tools(agent.company_id, agent.agent_id)}
+
+    def set_browser_read(self, agent: Any, enabled: bool) -> dict[str, Any]:
+        self.store.set_browser_read(agent.company_id, agent.agent_id, enabled)
+        return {"browser_read": self.store.settings(agent.company_id, agent.agent_id)["browser_read"]}
+
+    def needs_browser(self, prompt: str) -> bool:
+        return bool(NEEDS_BROWSER.search(prompt or ""))
+
+    def decide_browser(self, agent: Any, routine_id: str, allow: bool) -> str:
+        """Boton del aviso (o la consola): esta rutina puede, o no, leer correo y agenda en el Chrome del PC."""
+        routine = self._get(agent, routine_id)
+        self.store.set_browser_access(agent.company_id, agent.agent_id, routine_id, "si" if allow else "no")
+        logger.info("routine_browser_access routine_id=%s allow=%s", routine_id, allow)
+        if allow:
+            return (f"Listo: «{routine['name']}» puede leer tu correo y agenda en tu Chrome (solo lectura) desde la próxima corrida.")
+        return f"Entendido: «{routine['name']}» no usará tu Chrome."
+
+    def _ask_browser(self, agent: Any, routine: dict[str, Any]) -> None:
+        self.store.set_browser_access(agent.company_id, agent.agent_id, routine["routine_id"], "pedido")
+        self.store.notify(agent.company_id, agent.agent_id, routine["routine_id"], routine["name"],
+                          f"La rutina «{routine['name']}» necesita leer tu correo o tu agenda. Puedo hacerlo en el Chrome de tu PC, "
+                          "solo lectura (nunca envía, responde ni mueve nada). Esta vez corrió sin eso. ¿La autorizo?",
+                          actions=[{"id": f"rba:{routine['routine_id']}", "title": "Autorizar"},
+                                   {"id": f"rbn:{routine['routine_id']}", "title": "No"}])
 
     def view(self, routine: dict[str, Any]) -> dict[str, Any]:
         return {**routine, "schedule_label": describe(routine["schedule"])}
@@ -187,7 +215,8 @@ class RoutineService:
 
     def update(self, agent: Any, routine_id: str, data: dict[str, Any]) -> dict[str, Any]:
         current = self._get(agent, routine_id)
-        merged = {**{key: current[key] for key in ("name", "prompt", "schedule", "timezone", "active_from", "active_to", "enabled", "can_propose")}, **data}
+        merged = {**{key: current[key] for key in ("name", "prompt", "schedule", "timezone", "active_from", "active_to", "enabled", "can_propose",
+                                                    "browser_access")}, **data}
         routine = self._clean(agent, merged)
         routine.update({"routine_id": routine_id, "last_run_at": current["last_run_at"], "last_status": current["last_status"],
                         "last_detail": current["last_detail"]})
@@ -227,6 +256,7 @@ class RoutineService:
         enabled = bool(data.get("enabled", True))
         return {"company_id": agent.company_id, "agent_id": agent.agent_id, "name": name, "prompt": prompt, "schedule": schedule,
                 "can_propose": bool(data.get("can_propose", False)),
+                "browser_access": str(data.get("browser_access") or "") if str(data.get("browser_access") or "") in BROWSER_ACCESS else "",
                 "timezone": tz_name, "active_from": active_from, "active_to": active_to, "enabled": enabled,
                 "next_run_at": next_run(schedule, tz_name, self.clock(), active_from, active_to) if enabled else None}
 
@@ -270,13 +300,21 @@ class RoutineService:
         if self.store.runs_since(agent.company_id, agent.agent_id, day_start) >= self.max_runs_per_day:
             return self._close(routine, None, "omitida", f"Tope de {self.max_runs_per_day} corridas por dia alcanzado")
         run_id = self.store.start_run(routine, trigger)
-        propose = routine.get("can_propose") and not self.store.settings(agent.company_id, agent.agent_id)["proposals_paused"]
+        settings = self.store.settings(agent.company_id, agent.agent_id)
+        propose = routine.get("can_propose") and not settings["proposals_paused"]
+        # Correo y agenda en el Chrome del PC: el agente lo permite y esta rutina se autorizo con boton (una vez).
+        browser = settings["browser_read"] and routine.get("browser_access") == "si"
+        if settings["browser_read"] and not routine.get("browser_access") and self.needs_browser(routine["prompt"]):
+            self._ask_browser(agent, routine)
+        from clasificacion_langchain.local_tools.service import routine_browser_read
+
         try:
-            answer = self.agent_service.chat(
-                agent, routine["prompt"] + RUN_INSTRUCTIONS + (PROPOSE_INSTRUCTIONS if propose else ""), agent.company_id,
-                session_id=f"rutina-{routine_id[:12]}-{int(now)}", channel=PROPOSE_CHANNEL if propose else SCHEDULE_CHANNEL,
-                origin="routine", subject=self._subject(routine),
-            )
+            with routine_browser_read(browser):
+                answer = self.agent_service.chat(
+                    agent, routine["prompt"] + RUN_INSTRUCTIONS + (PROPOSE_INSTRUCTIONS if propose else ""), agent.company_id,
+                    session_id=f"rutina-{routine_id[:12]}-{int(now)}", channel=PROPOSE_CHANNEL if propose else SCHEDULE_CHANNEL,
+                    origin="routine", subject=self._subject(routine),
+                )
             text = (getattr(answer, "answer", None) or "").strip()
         except Exception as exc:  # noqa: BLE001 - una rutina rota no tumba el barrido
             logger.warning("routine_run_failed routine_id=%s detail=%s", routine_id, exc)

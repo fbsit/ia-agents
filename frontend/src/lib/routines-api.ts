@@ -16,6 +16,8 @@ export type Routine = {
   active_to: string;
   enabled: boolean;
   can_propose: boolean;
+  /** Leer correo y agenda en el Chrome del PC: "" sin pedir, "pedido" (aviso enviado), "si", "no". */
+  browser_access: "" | "pedido" | "si" | "no";
   next_run_at: number | null;
   last_run_at: number | null;
   last_status: string | null;
@@ -66,11 +68,14 @@ export type RoutinesOverview = {
   limits: { max_routines: number; max_runs_per_day: number; min_interval_hours: number };
   default_timezone: string;
   agent_tools: boolean;
+  browser_read: boolean;
   proposals: Proposal[];
   breaker: Breaker;
 };
 
-export type RoutineInput = Partial<Pick<Routine, "name" | "prompt" | "schedule" | "timezone" | "active_from" | "active_to" | "enabled" | "can_propose">>;
+export type RoutineInput = Partial<Pick<Routine, "name" | "prompt" | "schedule" | "timezone" | "active_from" | "active_to" | "enabled" | "can_propose">> & {
+  browser_access?: "" | "si" | "no";
+};
 
 type Scope = { companyId?: string; orgId?: string };
 
@@ -139,6 +144,14 @@ export function saveRoutineSettings(token: string, agentId: string, scope: Scope
   return send<{ agent_tools: boolean }>(token, `${base(agentId)}/routines/settings${query(scope)}`, {
     method: "PUT",
     body: JSON.stringify({ agent_tools: agentTools }),
+  });
+}
+
+/** Las rutinas leen correo y agenda en el Chrome del PC (solo lectura; cada rutina se autoriza aparte). */
+export function saveRoutineBrowserRead(token: string, agentId: string, scope: Scope, enabled: boolean) {
+  return send<{ browser_read: boolean }>(token, `${base(agentId)}/routines/settings${query(scope)}`, {
+    method: "PUT",
+    body: JSON.stringify({ browser_read: enabled }),
   });
 }
 

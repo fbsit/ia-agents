@@ -17,6 +17,7 @@ import {
   type RoutinesOverview,
   resumeProposals,
   runRoutine,
+  saveRoutineBrowserRead,
   saveRoutineSettings,
   updateRoutine,
 } from "@/lib/routines-api";
@@ -253,6 +254,23 @@ export default function AgentRoutinesPage() {
                     />
                     <span>El agente programa rutinas, encarga tareas y lee avisos por conversación</span>
                   </label>
+                  <label className="bib-switch">
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      checked={data?.browser_read ?? false}
+                      disabled={!data || busy === "browser"}
+                      onChange={(e) =>
+                        void run("browser", async (token) => {
+                          await saveRoutineBrowserRead(token, params.id, scope, e.target.checked);
+                          return e.target.checked
+                            ? "Las rutinas pueden leer tu correo y agenda en el Chrome de tu PC (solo lectura). Cada rutina te pide autorización una vez."
+                            : "Las rutinas ya no usan tu Chrome.";
+                        })
+                      }
+                    />
+                    <span>Las rutinas leen correo y agenda en el Chrome del PC (solo lectura, cada una con tu autorización)</span>
+                  </label>
                   <input
                     className="bib-input"
                     placeholder="Nombre (ej. Resumen de la mañana)"
@@ -343,6 +361,8 @@ export default function AgentRoutinesPage() {
                           <strong>{routine.name}</strong>
                           <span className="bib-pill">{routine.enabled ? routine.schedule_label : "pausada"}</span>
                           {routine.can_propose ? <span className="bib-pill">propone</span> : null}
+                          {routine.browser_access === "si" ? <span className="bib-pill">lee en Chrome</span> : null}
+                          {routine.browser_access === "pedido" ? <span className="bib-pill">esperando autorización</span> : null}
                         </div>
                         <p className="bib-summary">{routine.prompt}</p>
                         <p className="bib-meta">
@@ -376,6 +396,22 @@ export default function AgentRoutinesPage() {
                           >
                             {routine.enabled ? "Pausar" : "Activar"}
                           </button>
+                          {data?.browser_read ? (
+                            <button
+                              type="button"
+                              className="ds-btn bib-btn"
+                              disabled={busy !== null}
+                              onClick={() =>
+                                void run(`browser:${routine.routine_id}`, async (token) => {
+                                  const allow = routine.browser_access !== "si";
+                                  await updateRoutine(token, params.id, scope, routine.routine_id, { browser_access: allow ? "si" : "no" });
+                                  return allow ? "Esta rutina puede leer tu correo y agenda en tu Chrome." : "Esta rutina ya no usa tu Chrome.";
+                                })
+                              }
+                            >
+                              {routine.browser_access === "si" ? "Quitar Chrome" : "Autorizar Chrome"}
+                            </button>
+                          ) : null}
                           <button type="button" className="ds-btn bib-btn" disabled={busy !== null} onClick={() => edit(routine.routine_id)}>
                             Editar
                           </button>

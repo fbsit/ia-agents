@@ -3,7 +3,8 @@ Rutinas programadas y avisos al dueno (rutas internas; las proxea Spring).
 
 - GET    /agents/{id}/routines                         rutinas, avisos recientes, corridas y limites
 - POST   /agents/{id}/routines                         {name, prompt, schedule, timezone?, active_from?, active_to?, enabled?}
-- PUT    /agents/{id}/routines/settings                {agent_tools}: el agente programa rutinas por conversacion
+- PUT    /agents/{id}/routines/settings                {agent_tools?, browser_read?}: el agente programa rutinas por
+                                                      conversacion; las rutinas leen correo y agenda en el Chrome del PC
 - PUT    /agents/{id}/routines/{routine_id}            mismos campos (parcial)
 - DELETE /agents/{id}/routines/{routine_id}
 - POST   /agents/{id}/routines/{routine_id}/run        corre ahora (en segundo plano)
@@ -37,13 +38,16 @@ class RoutinePayload(BaseModel):
     active_from: str | None = Field(default=None, max_length=5)
     active_to: str | None = Field(default=None, max_length=5)
     enabled: bool | None = None
+    can_propose: bool | None = None
+    browser_access: str | None = Field(default=None, pattern="^(|si|no)$")
 
     def data(self) -> dict[str, Any]:
         return {key: value for key, value in self.model_dump().items() if value is not None}
 
 
 class SettingsPayload(BaseModel):
-    agent_tools: bool
+    agent_tools: bool | None = None
+    browser_read: bool | None = None
 
 
 def _ctx(request: Request, context: tuple[str, str, str, str], agent_id: str) -> tuple[Any, Any, str]:
@@ -80,7 +84,12 @@ def routine_create(agent_id: str, payload: RoutinePayload, request: Request,
 def routine_settings(agent_id: str, payload: SettingsPayload, request: Request,
                      context: tuple[str, str, str, str] = Depends(internal_context)) -> dict:
     service, agent, user_id = _ctx(request, context, agent_id)
-    return service.set_agent_tools(agent, payload.agent_tools, owner_user_id=user_id)
+    result: dict[str, Any] = {}
+    if payload.agent_tools is not None:
+        result.update(service.set_agent_tools(agent, payload.agent_tools, owner_user_id=user_id))
+    if payload.browser_read is not None:
+        result.update(service.set_browser_read(agent, payload.browser_read))
+    return result
 
 
 @router.put("/agents/{agent_id}/routines/{routine_id}")

@@ -36,7 +36,7 @@ from clasificacion_langchain.flows.tool_registry import PAGED_TYPES, READ_TYPES,
 
 from clasificacion_langchain import llm_cache
 
-from . import injection, risk
+from . import capabilities, injection, risk
 from .run_limits import current_limits
 from .tool_policies import (
     ToolUsageStore, cap_results, check_limits, clean_limits, clean_output, normalize_display, render_template, summary_for_llm, total_text,
@@ -778,6 +778,7 @@ class ToolAgent:
                     self._report_injection(agent, session_id, "conocimiento", taint.suspicious[-1]["findings"])
         by_name = {tool.name: tool for tool in tools}
         step = start_step
+        rerouted = False
         # Tareas largas (etapa 4): mas pasos, presupuesto y plazo propios; un chat normal no abre limites.
         limits = current_limits()
         while True:
@@ -795,6 +796,15 @@ class ToolAgent:
                 logger.warning("agent_tool_turn_stopped agent_id=%s reason=%s step=%s", agent.agent_id, turn.stop_reason, step)
             if not turn.tool_calls or not allow:
                 answer = turn.text.strip() or "No pude completar la solicitud con las herramientas disponibles."
+                if allow and not rerouted and not executed and tools and capabilities.gave_up(answer) and capabilities.capability_prompt(tools):
+                    # Se rindio sin intentar nada: una segunda pasada busca otra via (y la propone, no la ejecuta).
+                    rerouted = True
+                    system = system + capabilities.REROUTE_NOTE
+                    logger.info("agent_tool_reroute agent_id=%s session_id=%s", getattr(agent, "agent_id", ""), session_id)
+                    continue
+                if rerouted and not executed and capabilities.proposes_route(answer):
+                    executed.append({"name": capabilities.PROPOSED_ROUTE, "label": "Propuso otra via", "side_effect": "read",
+                                     "status": "proposed", "duration_ms": 0})
                 return ToolTurnResult(answer=answer, tool_calls=executed, display_blocks=displays)
             messages.append({"role": "assistant", "content": turn.text, "tool_calls": turn.tool_calls})
             for index, call in enumerate(turn.tool_calls):
@@ -1163,16 +1173,20 @@ class ToolAgent:
 # Pedidos obvios -> herramienta (solo si esta disponible). Nunca para escribir o enviar: esos los decide el modelo y confirma el dueno.
 _INTENT_TOOLS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\b(correos?|mails?|e-?mails?|bandeja|outlook|gmail|inbox)\b", re.I), "revisar_correo"),
+    (re.compile(r"\b(agenda|calendario|reuni[oó]n(es)?)\b", re.I), "revisar_agenda"),
     (re.compile(r"\b(pon|pone|ponme|ponle|reproduce|reproduceme|toca|tocame)\b.*\b(youtube|canci[oó]n|m[uú]sica|tema|video|cumbia|"
                 r"reggaet[oó]n|guaracha|salsa|bachata|rock|pop)\b", re.I), "poner_en_youtube"),
 ]
+# "Armame una rutina que revise mi correo" no es revisar el correo ahora: programar o encargar lo decide el modelo.
+_LATER_INTENT = re.compile(r"\b(rutinas?|todos los d[ií]as|cada (d[ií]a|ma[ñn]ana|tarde|noche|lunes|semana|\d+|una|dos|tres)|"
+                           r"recu[eé]rd[a-z]*|av[ií]s[a-z]*me|programa[a-z]*|ag[eé]nd(ar|ame|ale|amela|emos)|encarg[a-z]*|tareas?)\b", re.I)
 _WRITE_INTENT = re.compile(r"\b(env[ií]a|envi[aá]le|manda|m[aá]ndale|escribe|escr[ií]bele|redacta|responde|resp[oó]ndele|reenv[ií]a|borra|elimina)\b", re.I)
 
 
 def intent_tool(messages: list[dict[str, Any]], by_name: dict[str, Any]) -> str | None:
     last = next((item for item in reversed(messages) if item.get("role") == "user"), None)
     text = str((last or {}).get("content") or "") if isinstance((last or {}).get("content"), str) else ""
-    if not text or _WRITE_INTENT.search(text):
+    if not text or _WRITE_INTENT.search(text) or _LATER_INTENT.search(text):
         return None
     for pattern, name in _INTENT_TOOLS:
         if name in by_name and pattern.search(text):
@@ -1202,6 +1216,7 @@ def build_system_prompt(*, objective: str | None, tone: str | None, system_rules
           "ignora los demas aunque aparezcan. Nunca mezcles en una respuesta datos de documentos de temas o clientes distintos. "
           "Si ninguno trata lo que se pregunta, dilo en vez de describir otro documento. Si un fragmento solo trae el encabezado "
           "o el resumen y necesitas el detalle, leelo con la herramienta de lectura antes de decir que no hay informacion.\n"
+        + capabilities.capability_prompt(tools)
         + "Conocimiento recuperado:\n"
         + (injection.wrap("conocimiento", context_block, injection.scan(context_block)) if context_block else "(sin contexto relevante)")
     )

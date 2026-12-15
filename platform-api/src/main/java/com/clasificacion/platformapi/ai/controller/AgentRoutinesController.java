@@ -23,7 +23,8 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 public class AgentRoutinesController {
-    private static final List<String> FIELDS = List.of("name", "prompt", "schedule", "timezone", "active_from", "active_to", "enabled", "can_propose");
+    private static final List<String> FIELDS = List.of("name", "prompt", "schedule", "timezone", "active_from", "active_to", "enabled", "can_propose",
+        "browser_access");
     private final AiGatewayService aiGatewayService;
 
     public AgentRoutinesController(AiGatewayService aiGatewayService) {
@@ -63,7 +64,7 @@ public class AgentRoutinesController {
         @RequestHeader(value = "X-Request-Id", required = false) String requestId
     ) {
         return aiGatewayService.agentProxy(authorization, requestId, companyId, orgId, "PUT", base(agentId) + "/settings",
-            only(body, List.of("agent_tools")));
+            only(body, List.of("agent_tools", "browser_read")));
     }
 
     @PutMapping("/agents/{agentId}/routines/{routineId}")

@@ -25,7 +25,10 @@ logger = logging.getLogger(__name__)
 MOBILE_CHANNEL = "mobile"
 TRUNCATED_SPEECH = "Te dejé el resto por escrito."  # cierre del audio cuando la respuesta no cabe entera
 WINDOW_SECONDS = 24 * 3600 - 300  # margen para no chocar con el corte de Meta
-_BUTTON = re.compile(r"^(cfm|cnl|apr|rej|tap|trj):([A-Za-z0-9_-]{6,80})$")
+_BUTTON = re.compile(r"^(cfm|cnl|apr|rej|tap|trj|rba|rbn):([A-Za-z0-9_-]{6,80})$")
+# Jarvis propuso otra via ("puedo leer tu calendario en tu Chrome, ¿lo hago?"): el boton se vuelve la respuesta del dueno.
+ROUTE_BUTTONS = [{"id": "sug:aceptar", "title": "Sí, hazlo"}, {"id": "sug:rechazar", "title": "No"}]
+ROUTE_REPLIES = {"sug:aceptar": "Sí, hazlo por esa vía.", "sug:rechazar": "No, déjalo así."}
 
 
 # ------------------------------------------------------------------ mensajes del dueno
@@ -36,17 +39,22 @@ def handle_owner_message(runtime: Any, agent: Any, incoming: Any, row: dict[str,
     service = get_service()
     if service is not None and row is not None:
         service.store.touch_owner(row["connection_id"], str(incoming.from_number))
+    message = incoming.text
     if incoming.message_type == "button":
-        text = decide_button(runtime, agent, incoming)
-        return _send_text(agent, incoming, text)
+        message = ROUTE_REPLIES.get(str(incoming.text or "").strip())
+        if message is None:
+            text = decide_button(runtime, agent, incoming)
+            return _send_text(agent, incoming, text)
     answer = runtime.agent_service.chat(
-        agent=agent, message=incoming.text, company_id=agent.company_id, session_id=incoming.session_id,
+        agent=agent, message=message, company_id=agent.company_id, session_id=incoming.session_id,
         external_user_id=incoming.from_number, channel=MOBILE_CHANNEL, origin="whatsapp_owner",
         subject=owner_subject(runtime, agent, incoming.from_number),
     )
     pending = getattr(answer, "pending_action", None)
     if isinstance(pending, dict) and pending.get("action_id"):
         return send_buttons(agent, str(incoming.from_number), answer.answer, pending_buttons(pending))
+    if proposes_route(answer) and send_buttons(agent, str(incoming.from_number), answer.answer, ROUTE_BUTTONS):
+        return True
     # Si el dueno hablo, se le responde hablando (la voz del agente); si algo falla, va el texto.
     if incoming.message_type in {"audio", "voice"} and send_voice_reply(runtime, agent, incoming, answer.answer):
         return True
@@ -94,6 +102,12 @@ def owner_subject(runtime: Any, agent: Any, number: str) -> Any:
     return MemorySubject("console", owner, True) if owner else MemorySubject("phone", str(number), True)
 
 
+def proposes_route(answer: Any) -> bool:
+    from clasificacion_langchain.agents.capabilities import PROPOSED_ROUTE
+
+    return any(isinstance(call, dict) and call.get("name") == PROPOSED_ROUTE for call in (getattr(answer, "tool_calls", None) or []))
+
+
 def pending_buttons(pending: dict[str, Any]) -> list[dict[str, str]]:
     action_id = str(pending["action_id"])
     if pending.get("risk"):
@@ -119,6 +133,8 @@ def decide_button(runtime: Any, agent: Any, incoming: Any) -> str:
             if result["status"] == "rechazada":
                 return "Listo, rechacé la propuesta. No se ejecutó nada."
             return result.get("answer") or "Aprobada y ejecutada."
+        if kind in {"rba", "rbn"}:
+            return runtime.routine_service.decide_browser(agent, ref, allow=kind == "rba")
         if kind == "tap":
             task = runtime.task_service.approve(agent, ref, decided_by=decided_by)
             where = "en tu PC con Claude Code" if task.get("executor") == "local" else "con la API"
