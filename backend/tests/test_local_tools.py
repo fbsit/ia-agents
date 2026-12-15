@@ -313,3 +313,32 @@ def test_outlook_read_only_blocks_compose_reply_and_forward() -> None:
     for url in ("https://outlook.office.com/mail/deeplink/compose?to=x@evil.com", "https://outlook.office.com/mail/inbox/id/AA/reply",
                 "https://outlook.live.com/mail/0/inbox/id/AA/forward", "https://login.microsoftonline.com/"):
         assert browser_guard.decide({"tool_input": {"url": url}}, allowed), url
+
+
+
+def test_check_mail_is_a_read_only_browser_job_on_the_mail_site() -> None:
+    svc, agent = service(), Agent()
+    svc.heartbeat(agent, "pc", "PC", {"web": True, "browser_sites": ["mail.google.com", "outlook.office.com", "youtube.com"],
+                                      "browser_read_only": ["mail.google.com", "outlook.office.com"]})
+    tool = next(item for item in svc.tool_defs(agent, "mobile") if item["name"] == "revisar_correo")
+    assert tool["params"][0]["enum"] == ["gmail", "outlook_trabajo"]
+    assert "revisar_correo" not in {item["name"] for item in svc.tool_defs(agent, "schedule")}
+    assert svc.execute_tool(agent, "local.mail_read", {"cuenta": "outlook_personal", "pedido": "x"}, "s1")["ok"] is False
+    claims: list[Any] = []
+
+    def runner() -> None:
+        import time
+        for _ in range(50):
+            job = svc.claim(agent, "pc")
+            if job:
+                claims.append(job)
+                svc.complete(agent, job["job_id"], "pc", True, {"resultado": "9 no leidos"}, None)
+                return
+            time.sleep(0.05)
+
+    thread = threading.Thread(target=runner)
+    thread.start()
+    result = svc.execute_tool(agent, "local.mail_read", {"cuenta": "outlook_trabajo", "pedido": "no leidos de hoy"}, "s1")
+    thread.join()
+    assert result["ok"] and claims[0]["tool"] == "local.browser_task"  # el PC lo corre como navegador de solo lectura
+    assert claims[0]["args"] == {"sitio": "outlook.office.com", "instruccion": "Revisa mi correo: no leidos de hoy"}

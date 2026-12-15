@@ -30,9 +30,11 @@ TOOL_LIST_FILES = "local.list_files"
 TOOL_READ_FILE = "local.read_file"
 TOOL_YOUTUBE = "local.youtube_play"
 TOOL_BROWSER = "local.browser_task"
-TOOLS = {TOOL_WEB_SEARCH, TOOL_WEB_PAGE, TOOL_LIST_FILES, TOOL_READ_FILE, TOOL_YOUTUBE, TOOL_BROWSER}
+TOOL_MAIL = "local.mail_read"  # atajo de usar_navegador para el correo: un modelo chico lo reconoce mejor
+TOOLS = {TOOL_WEB_SEARCH, TOOL_WEB_PAGE, TOOL_LIST_FILES, TOOL_READ_FILE, TOOL_YOUTUBE, TOOL_BROWSER, TOOL_MAIL}
+MAIL_ACCOUNTS = {"gmail": "mail.google.com", "outlook_trabajo": "outlook.office.com", "outlook_personal": "outlook.live.com"}
 # Claude Code con la extension de Chrome en el PC: tarda mas que una herramienta normal.
-SLOW_TOOLS = {TOOL_YOUTUBE, TOOL_BROWSER}
+SLOW_TOOLS = {TOOL_YOUTUBE, TOOL_BROWSER, TOOL_MAIL}
 _SITE = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)+$")
 # Poner musica o un video en el PC: solo cuando el dueno lo pide en vivo (nunca rutinas ni tareas en segundo plano).
 LIVE_OWNER_CHANNELS = {None, "voice", "internal", "mobile"}
@@ -164,6 +166,19 @@ class LocalToolService:
                 "params": [{"name": "busqueda", "type": "string", "required": True,
                             "description": "Que poner, por ejemplo 'guaracha' o 'Los Prisioneros El baile de los que sobran'"}],
             })
+        accounts = [name for name, site in MAIL_ACCOUNTS.items() if site in caps["browser_read_only"]]
+        if accounts and channel in LIVE_OWNER_CHANNELS:
+            tools.append({
+                "name": "revisar_correo", "key": TOOL_MAIL, "label": "Revisar correo", "side_effect": "read",
+                "description": ("Revisa el correo del usuario (Gmail y/o Outlook) en su PC, en modo solo lectura: bandeja, no leidos, "
+                                "correos de un remitente o tema, y resume remitente, asunto, fecha y contenido. Usala SIEMPRE que pida "
+                                "ver, revisar, buscar o resumir sus correos. Nunca envia, responde ni borra nada. Tarda unos 20 segundos. "
+                                f"Cuentas disponibles: {', '.join(accounts)}."),
+                "params": [{"name": "cuenta", "type": "enum", "required": True, "enum": accounts,
+                            "description": "gmail, outlook_trabajo (Microsoft 365) u outlook_personal (Hotmail/Outlook.com)"},
+                           {"name": "pedido", "type": "string", "required": True,
+                            "description": "Que revisar, por ejemplo 'no leidos de hoy' o 'correos de ClubHx de esta semana'"}],
+            })
         if caps["browser_sites"] and channel in LIVE_OWNER_CHANNELS:
             tools.append({
                 "name": "usar_navegador", "key": TOOL_BROWSER, "label": "Usar el navegador", "side_effect": "read",
@@ -188,7 +203,8 @@ class LocalToolService:
             return {"ok": False, "error": str(exc)}
         if not self.capabilities(agent)["online"]:
             return {"ok": False, "error": "El PC del usuario esta desconectado: abre Jarvis en el escritorio"}
-        job_id = self.store.create(agent.company_id, agent.agent_id, session_id, key, clean)
+        job_key = TOOL_BROWSER if key == TOOL_MAIL else key  # el PC lo corre como una tarea de navegador de solo lectura
+        job_id = self.store.create(agent.company_id, agent.agent_id, session_id, job_key, clean)
         deadline = self.clock() + (_slow_timeout() if key in SLOW_TOOLS else _timeout())
         while self.clock() < deadline:
             job = self.store.get(job_id)
@@ -215,6 +231,12 @@ class LocalToolService:
             if re.search(r"https?://|www\.|\.(com|cl|net|org)\b", query, re.I):
                 raise LocalToolError("Solo se busca por nombre (cancion, artista o genero), no por direccion web")
             return {"busqueda": query[:150]}
+        if key == TOOL_MAIL:
+            site = MAIL_ACCOUNTS.get(str(args.get("cuenta") or "").strip().lower())
+            if site is None or site not in caps["browser_read_only"]:
+                raise LocalToolError("Esa cuenta de correo no esta disponible en el PC")
+            request = re.sub(r"\s+", " ", str(args.get("pedido") or "")).strip() or "los no leidos mas recientes"
+            return {"sitio": site, "instruccion": f"Revisa mi correo: {request[:400]}"}
         if key == TOOL_BROWSER:
             site = str(args.get("sitio") or "").strip().lower()
             if site not in caps["browser_sites"]:

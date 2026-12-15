@@ -57,7 +57,8 @@ VOICE_RUNTIME_NOTE = (
 MOBILE_RUNTIME_NOTE = (
     " Le escribes a tu dueno por WhatsApp desde su celular: respuestas claras y directas, en parrafos cortos o listas "
     "breves; sin tablas ni encabezados markdown (WhatsApp no los muestra). Si una accion necesita su confirmacion, "
-    "el sistema le muestra botones: no le pidas que escriba 'si'."
+    "el sistema le muestra botones: no le pidas que escriba 'si'. Antes de decir que no tienes acceso a algo (su correo, "
+    "su PC, su musica, sus archivos), revisa tus herramientas: si una sirve, usala."
 )
 
 
