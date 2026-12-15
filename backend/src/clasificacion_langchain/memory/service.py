@@ -36,7 +36,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
 
 from .compaction import estimate_tokens, fold_turns, parse_json, render_summary, split_window
-from .config import MEMORY_TYPES, SENSITIVE_CATEGORIES, TYPE_LABELS, MemoryConfig, clean_config
+from .config import MEMORY_TYPES, NEVER_STORE, SENSITIVE_CATEGORIES, TYPE_LABELS, MemoryConfig, clean_config
 from .sensitive import apply_policy, fold
 from .store import MemoryStore
 
@@ -170,10 +170,15 @@ nombre completo. Si no hay nada util devuelve {"memories": []}."""
 
 PERSISTENT_MEMORY_NOTE = (
     "Tienes memoria persistente con esta persona: lo que te cuente sobre ella, su familia, amigos, gustos, planes y "
-    "pendientes se guarda solo despues de cada mensaje (salvo claves y datos de salud, religion, politica o finanzas). "
+    "pendientes se guarda solo despues de cada mensaje ({excepto}). "
     "Cuando te cuente algo asi, tomalo con naturalidad y confirma que lo recordaras; nunca digas que no puedes guardar "
     "informacion personal. La biblioteca del equipo es otra cosa: es para conocimiento de trabajo, no para datos personales."
 )
+
+def persistent_memory_note(config: MemoryConfig) -> str:
+    excluded = [label.lower() for key, label in SENSITIVE_CATEGORIES.items() if key in NEVER_STORE or key not in set(config.sensitive_allowed)]
+    return PERSISTENT_MEMORY_NOTE.format(excepto="salvo " + ", ".join(excluded) if excluded else "salvo contrasenas y tokens")
+
 
 RECONCILE_SYSTEM = """RECONCILIACION DE MEMORIA. Recibes un hecho candidato y memorias existentes del mismo usuario. Decide UNA accion y
 devuelve SOLO JSON {"action": "ADD"|"UPDATE"|"REINFORCE"|"SUPERSEDE"|"NOOP", "target_id": id o null, "content": oracion final o null}.
@@ -322,7 +327,7 @@ class MemoryService:
         if mode == "persistent":
             # Sin esta nota, un agente sin recuerdos todavia cree que no puede recordar y se niega ("no puedo guardar
             # informacion personal"), confundiendo la memoria con la biblioteca del equipo.
-            block = (block + "\n\n" if block else "") + PERSISTENT_MEMORY_NOTE
+            block = (block + "\n\n" if block else "") + persistent_memory_note(config)
         context["block"] = block
         self.store.touch_used([item["id"] for item in upcoming + used])
         return context

@@ -391,13 +391,15 @@ def test_memory_due_trigger_fires_once(env) -> None:
 
 
 def test_persistent_memory_tells_the_agent_it_remembers_even_without_memories(env) -> None:
-    from clasificacion_langchain.memory.service import PERSISTENT_MEMORY_NOTE
-
     memory, agent = env["memory"], _agent(env)
     subject = MemorySubject("console", "u-test", True)
     _config(env, mode="persistent")
     context = memory.prepare_turn(agent, session_id="s-nota", subject=subject, channel="mobile", message="mi amigo Juan cumple el lunes")
     # Sin recuerdos todavia, el agente igual sabe que lo que le cuentan se guarda (antes se negaba a "guardar datos personales").
-    assert context["block"] == PERSISTENT_MEMORY_NOTE
+    assert "Tienes memoria persistente" in context["block"] and "salud" in context["block"]
+    # La nota lista solo lo que la configuracion excluye: lo habilitado deja de aparecer; las claves siempre.
+    _config(env, mode="persistent", sensitive_allowed=["salud", "religion", "politica", "documentos_identidad", "orientacion_sexual"])
+    block = memory.prepare_turn(agent, session_id="s-nota", subject=subject, channel="mobile", message="hola")["block"]
+    assert "salud" not in block and "contraseñas y tokens" in block and "números de cuentas" in block
     _config(env, mode="session")
-    assert PERSISTENT_MEMORY_NOTE not in memory.prepare_turn(agent, session_id="s-nota2", subject=subject, channel="mobile", message="hola")["block"]
+    assert "Tienes memoria persistente" not in memory.prepare_turn(agent, session_id="s-nota2", subject=subject, channel="mobile", message="hola")["block"]
