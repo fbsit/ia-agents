@@ -342,3 +342,34 @@ def test_check_mail_is_a_read_only_browser_job_on_the_mail_site() -> None:
     thread.join()
     assert result["ok"] and claims[0]["tool"] == "local.browser_task"  # el PC lo corre como navegador de solo lectura
     assert claims[0]["args"] == {"sitio": "outlook.office.com", "instruccion": "Revisa mi correo: no leidos de hoy"}
+
+
+def test_obvious_requests_force_the_matching_tool_only_on_the_first_step() -> None:
+    import json as _json
+
+    import httpx
+
+    from clasificacion_langchain.agents.tool_agent import AgentTool, OpenAIToolClient, intent_tool
+
+    tools = {name: object() for name in ("revisar_correo", "poner_en_youtube")}
+    user = lambda text: [{"role": "user", "content": text}]  # noqa: E731
+    assert intent_tool(user("revisa mi outlook de trabajo"), tools) == "revisar_correo"
+    assert intent_tool(user("que correos no leidos tengo?"), tools) == "revisar_correo"
+    assert intent_tool(user("ponme una guaracha en youtube"), tools) == "poner_en_youtube"
+    assert intent_tool(user("mandale un correo a Juan"), tools) is None  # escribir lo decide el modelo y lo confirma el dueno
+    assert intent_tool(user("hola, como estas?"), tools) is None
+    assert intent_tool(user("revisa mi correo"), {"poner_en_youtube": object()}) is None  # sin la herramienta, nada que forzar
+
+    bodies: list[dict] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        bodies.append(_json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}], "usage": {}})
+
+    client = OpenAIToolClient("sk-test", "gpt-4o-mini", transport=httpx.MockTransport(handle))
+    tool = AgentTool(name="revisar_correo", kind="local", label="Revisar correo", description="d", side_effect="read",
+                     params=[{"name": "cuenta", "type": "string", "required": True}])
+    client.complete("sys", user("revisa mi correo"), [tool], force_tool="revisar_correo")
+    client.complete("sys", user("revisa mi correo"), [tool])
+    assert bodies[0]["tool_choice"] == {"type": "function", "function": {"name": "revisar_correo"}}
+    assert "tool_choice" not in bodies[1]

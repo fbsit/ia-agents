@@ -446,8 +446,10 @@ class OpenAIToolClient:
                 out.append({"role": item["role"], "content": item["content"]})
         return out
 
+    supports_forced_tool = True
+
     def complete(self, system: str, messages: list[dict[str, Any]], tools: list[AgentTool] | None,
-                 allow_tools: bool = True) -> LlmTurn:
+                 allow_tools: bool = True, force_tool: str | None = None) -> LlmTurn:
         body: dict[str, Any] = {"model": self.model, "temperature": 0.1, "messages": self._messages(system, messages)}
         if self.max_tokens:
             body["max_completion_tokens"] = self.max_tokens
@@ -455,6 +457,8 @@ class OpenAIToolClient:
             body["tools"] = [{"type": "function", "function": {"name": t.name, "description": t.description[:1000], "parameters": json_schema(t.params)}} for t in tools]
             if not allow_tools:
                 body["tool_choice"] = "none"
+            elif force_tool and any(t.name == force_tool for t in tools):
+                body["tool_choice"] = {"type": "function", "function": {"name": force_tool}}
         started = time.perf_counter()
         try:
             with _http_client(self.transport, self.timeout) as client:
@@ -778,7 +782,13 @@ class ToolAgent:
         limits = current_limits()
         while True:
             allow = limits.allow_more(step) if limits is not None else step < MAX_TOOL_STEPS
-            turn = client.complete(system, messages, tools, allow_tools=allow)
+            hint = intent_tool(messages, by_name) if allow and step == start_step and not executed else None
+            if hint and getattr(client, "supports_forced_tool", False):
+                # Pedido obvio (revisar el correo, poner musica) y la herramienta esta: un modelo chico a veces responde
+                # "no tengo acceso" sin intentarlo. Solo en el primer paso; despues decide el modelo.
+                turn = client.complete(system, messages, tools, allow_tools=allow, force_tool=hint)
+            else:
+                turn = client.complete(system, messages, tools, allow_tools=allow)
             if limits is not None:
                 limits.measure(current_turn(), step)
             if turn.stop_reason in {"max_tokens", "refusal"}:
@@ -1148,6 +1158,26 @@ class ToolAgent:
         executed = [{"name": action["tool"], "status": "cancelled", "duration_ms": 0}]
         self.pending.transition(action_id, "cancelled", "cancelled", {"result": {"answer": answer, "tool_calls": executed}})
         return ToolTurnResult(answer=answer, tool_calls=executed)
+
+
+# Pedidos obvios -> herramienta (solo si esta disponible). Nunca para escribir o enviar: esos los decide el modelo y confirma el dueno.
+_INTENT_TOOLS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"\b(correos?|mails?|e-?mails?|bandeja|outlook|gmail|inbox)\b", re.I), "revisar_correo"),
+    (re.compile(r"\b(pon|pone|ponme|ponle|reproduce|reproduceme|toca|tocame)\b.*\b(youtube|canci[oó]n|m[uú]sica|tema|video|cumbia|"
+                r"reggaet[oó]n|guaracha|salsa|bachata|rock|pop)\b", re.I), "poner_en_youtube"),
+]
+_WRITE_INTENT = re.compile(r"\b(env[ií]a|envi[aá]le|manda|m[aá]ndale|escribe|escr[ií]bele|redacta|responde|resp[oó]ndele|reenv[ií]a|borra|elimina)\b", re.I)
+
+
+def intent_tool(messages: list[dict[str, Any]], by_name: dict[str, Any]) -> str | None:
+    last = next((item for item in reversed(messages) if item.get("role") == "user"), None)
+    text = str((last or {}).get("content") or "") if isinstance((last or {}).get("content"), str) else ""
+    if not text or _WRITE_INTENT.search(text):
+        return None
+    for pattern, name in _INTENT_TOOLS:
+        if name in by_name and pattern.search(text):
+            return name
+    return None
 
 
 def build_system_prompt(*, objective: str | None, tone: str | None, system_rules: str | None, context_block: str, tools: list[AgentTool]) -> str:
