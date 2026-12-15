@@ -34,6 +34,7 @@ type Draft = {
   public_base_url: string;
   agent_id: string;
   owner_numbers: string;
+  owner_only: boolean;
   access_token: string;
   app_secret: string;
 };
@@ -87,6 +88,7 @@ function toDraft(item: WhatsAppConnection | null, defaults: WhatsAppConnectionsP
     public_base_url: item?.public_base_url ?? "",
     agent_id: item?.agent_id ?? "",
     owner_numbers: (item?.owner_numbers ?? []).join(", "),
+    owner_only: item?.owner_only ?? false,
     access_token: "",
     app_secret: "",
   };
@@ -138,14 +140,14 @@ export function WhatsAppConnections({ org, canManage }: { org: Tenant; canManage
       if (draft.app_secret.trim()) secrets.app_secret = draft.app_secret.trim();
       const body = {
         label: draft.label, phone_number_id: draft.phone_number_id, business_account_id: draft.business_account_id, display_phone: draft.display_phone,
-        verify_token: draft.verify_token, api_version: draft.api_version, public_base_url: draft.public_base_url, agent_id: draft.agent_id, owner_numbers: draft.owner_numbers, secrets,
+        verify_token: draft.verify_token, api_version: draft.api_version, public_base_url: draft.public_base_url, agent_id: draft.agent_id, owner_numbers: draft.owner_numbers, owner_only: draft.owner_only, secrets,
       };
       const saved = draft.id ? await updateWhatsAppConnection(token, scope, draft.id, body) : await createWhatsAppConnection(token, scope, body);
       setDraft(null);
       return `WhatsApp "${saved.label}" guardado.`;
     }, draft.id ?? "");
 
-  const field = (key: keyof Draft, label: string, extra: { placeholder?: string; wide?: boolean; help?: string; mono?: boolean } = {}) =>
+  const field = (key: Exclude<keyof Draft, "owner_only">, label: string, extra: { placeholder?: string; wide?: boolean; help?: string; mono?: boolean } = {}) =>
     draft ? (
       <div className={`tc-field${extra.wide ? " wa-wide" : ""}`}>
         <div className="tc-field-head"><label htmlFor={`wa-${key}`}>{label}</label></div>
@@ -197,6 +199,13 @@ export function WhatsAppConnections({ org, canManage }: { org: Tenant; canManage
         {field("owner_numbers", "Números del dueño (opcional)", { wide: true, placeholder: "+56 9 1234 5678",
           help: "Desde estos números le hablas a tu asistente: sus herramientas, tu memoria, botones para aprobar y avisos al celular. "
             + "Los demás números siguen siendo clientes. Solo funciona con App Secret (Meta firma cada mensaje). Varios: sepáralos con coma." })}
+        <label className="tc-field wa-wide wa-check">
+          <span className="wa-inline">
+            <input id="wa-owner_only" type="checkbox" checked={draft.owner_only} onChange={(e) => setDraft({ ...draft, owner_only: e.target.checked })} />
+            <span>Solo el dueño (asistente personal)</span>
+          </span>
+          <span className="tc-note">Los mensajes de cualquier otro número se ignoran: el agente no responde ni guarda nada de ellos.</span>
+        </label>
         <div className="tc-field">
           <div className="tc-field-head"><label htmlFor="wa-agent">Agente que responde</label></div>
           <select id="wa-agent" className="tc-input" value={draft.agent_id} onChange={(e) => setDraft({ ...draft, agent_id: e.target.value })}>
@@ -268,6 +277,7 @@ export function WhatsAppConnections({ org, canManage }: { org: Tenant; canManage
                   <dd className={item.owner_mode ? "is-ok" : "is-warn"}>
                     {item.owner_numbers.map((n) => `+${n}`).join(", ")}
                     {item.owner_mode ? "" : " · falta el App Secret"}
+                    {item.owner_only ? " · solo el dueño" : ""}
                   </dd>
                 </div>
               ) : null}

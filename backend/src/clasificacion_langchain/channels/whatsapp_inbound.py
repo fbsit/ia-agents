@@ -47,6 +47,10 @@ def handle_webhook_payload(runtime, agent, payload: dict, expected_phone: str, s
         # El dueno del agente (numero en la conexion + firma de Meta verificada): su asistente, no un cliente.
         is_owner = getattr(service, "is_owner", None)
         owner = bool(is_owner(row, incoming.from_number)) if callable(is_owner) else False
+        if not owner and row is not None and row.get("owner_only"):
+            # Asistente personal: lo que escribe cualquier otro numero no llega al agente ni a su memoria.
+            logger.info("whatsapp_non_owner_ignored connection_id=%s", row["connection_id"])
+            continue
         is_audio = incoming.message_type in {"audio", "voice"} and bool(incoming.media_id)
         is_button = owner and incoming.message_type == "button"
         if not is_audio and not is_button and (incoming.message_type != "text" or not incoming.text.strip()):

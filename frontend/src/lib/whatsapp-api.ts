@@ -20,6 +20,7 @@ export type WhatsAppConnection = {
   /** Numeros del dueno: le habla a su asistente (canal mobile), no como cliente. Requieren App Secret. */
   owner_numbers: string[];
   owner_mode: boolean;
+  owner_only?: boolean;
   webhook_url: string;
   legacy_webhook_url: string | null;
   legacy_agent_id: string | null;

@@ -134,6 +134,9 @@ class WhatsAppConnectionStore:
             if "owner_numbers" not in columns:
                 # Numeros del dueno del agente: sus mensajes van por el canal del dueno (channels/whatsapp_owner.py).
                 conn.execute("ALTER TABLE whatsapp_connections ADD COLUMN owner_numbers TEXT")
+            if "owner_only" not in columns:
+                # Asistente personal: solo el dueno conversa; los demas numeros se ignoran (sin respuesta ni memoria).
+                conn.execute("ALTER TABLE whatsapp_connections ADD COLUMN owner_only INTEGER NOT NULL DEFAULT 0")
 
     def _connect(self) -> sqlite3.Connection:
         conn = dbapi.connect(self.db_path, timeout=30)
@@ -341,13 +344,15 @@ class WhatsAppConnectionService:
         owners = self.owner_numbers(row)
         if owners and not secrets_.get("app_secret"):
             warnings.append("Hay números de dueño pero falta el App Secret: sin firma de Meta no se reconocen como dueño.")
+        if row.get("owner_only") and not (owners and secrets_.get("app_secret")):
+            warnings.append("Solo el dueño está activo pero falta el App Secret o los números del dueño: no responde a nadie.")
         return {
             "connection_id": row["connection_id"], "provider": "whatsapp", "label": row["label"], "phone_number_id": row["phone_number_id"],
             "business_account_id": row["business_account_id"], "display_phone": row["display_phone"], "verify_token": row["verify_token"],
             "api_version": row["api_version"], "public_base_url": row["public_base_url"], "agent_id": row["agent_id"],
             "secret_hints": hints, "has_access_token": bool(secrets_.get("access_token")), "has_app_secret": bool(secrets_.get("app_secret")),
             "webhook_url": self.webhook_url(row, fallback_base), "legacy_webhook_url": self.legacy_webhook_url(row, fallback_base),
-            "owner_numbers": owners, "owner_mode": bool(owners and secrets_.get("app_secret")),
+            "owner_numbers": owners, "owner_mode": bool(owners and secrets_.get("app_secret")), "owner_only": bool(row.get("owner_only")),
             "legacy_agent_id": row["legacy_agent_id"], "source": row["source"], "company_id": row["company_id"], "org_id": row["org_id"],
             "created_at": row["created_at"], "updated_at": row["updated_at"],
             "status": {
@@ -418,6 +423,7 @@ class WhatsAppConnectionService:
             if bound is not None and bound["connection_id"] != (previous or {}).get("connection_id"):
                 raise WhatsAppConnectionError("Ese agente ya responde otro numero de WhatsApp", 409)
         owners = normalize_numbers(payload["owner_numbers"]) if "owner_numbers" in payload else self.owner_numbers(previous or {})
+        owner_only = bool(payload["owner_only"]) if "owner_only" in payload else bool((previous or {}).get("owner_only"))
         values = self.secrets(previous) if previous else {}
         raw_secrets = payload.get("secrets") if isinstance(payload.get("secrets"), dict) else {}
         for name in SECRET_FIELDS:
@@ -435,6 +441,7 @@ class WhatsAppConnectionService:
             "phone_number_id": phone, "business_account_id": waba, "display_phone": text("display_phone", 40),
             "verify_token": verify_token, "api_version": api_version, "public_base_url": base.rstrip("/") if base else None,
             "agent_id": agent_id, "secrets_enc": self._encrypt(values), "owner_numbers": ",".join(owners) or None,
+            "owner_only": 1 if owner_only else 0,
             "secret_hints_json": json.dumps({name: _hint(value) for name, value in values.items()}),
             "source": (previous or {}).get("source") or source, "legacy_agent_id": (previous or {}).get("legacy_agent_id") or legacy_agent_id,
             "created_by": (previous or {}).get("created_by") or user_id, "created_at": (previous or {}).get("created_at") or now, "updated_at": now,

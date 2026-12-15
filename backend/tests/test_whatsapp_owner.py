@@ -170,3 +170,17 @@ def test_meta_failure_on_buttons_falls_back_to_text(owner_env) -> None:
     get_service().transport = httpx.MockTransport(handle)
     _post(owner_env, _message("wamid.o9", OWNER, "mueve la reunion"))
     assert "decide en la consola" in json.loads(calls[-1].content)["text"]["body"]
+
+
+def test_owner_only_connection_ignores_every_other_number(owner_env) -> None:
+    connection_id = owner_env["connection"]["connection_id"]
+    resp = owner_env["client"].put(f"/internal/ai/connections/whatsapp/{connection_id}", headers=owner_env["internal"], json={"owner_only": True})
+    assert resp.status_code == 200 and resp.json()["owner_only"] is True
+    assert resp.json()["owner_numbers"] == [OWNER]  # guardar solo el interruptor conserva el resto
+
+    result = _post(owner_env, _message("wamid.x1", STRANGER))
+    # Un extrano no llega al agente: sin chat, sin respuesta y sin memoria.
+    assert result["processed"] == 1 and result["sent"] == 0 and owner_env["calls"] == [] and _sent(owner_env) == []
+
+    assert _post(owner_env, _message("wamid.x2", OWNER))["sent"] == 1
+    assert owner_env["calls"][-1]["channel"] == "mobile"
