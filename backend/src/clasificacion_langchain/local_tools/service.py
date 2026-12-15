@@ -29,10 +29,21 @@ TOOL_WEB_PAGE = "local.web_page"
 TOOL_LIST_FILES = "local.list_files"
 TOOL_READ_FILE = "local.read_file"
 TOOL_YOUTUBE = "local.youtube_play"
-TOOLS = {TOOL_WEB_SEARCH, TOOL_WEB_PAGE, TOOL_LIST_FILES, TOOL_READ_FILE, TOOL_YOUTUBE}
+TOOL_BROWSER = "local.browser_task"
+TOOLS = {TOOL_WEB_SEARCH, TOOL_WEB_PAGE, TOOL_LIST_FILES, TOOL_READ_FILE, TOOL_YOUTUBE, TOOL_BROWSER}
+# Claude Code con la extension de Chrome en el PC: tarda mas que una herramienta normal.
+SLOW_TOOLS = {TOOL_YOUTUBE, TOOL_BROWSER}
+_SITE = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)+$")
 # Poner musica o un video en el PC: solo cuando el dueno lo pide en vivo (nunca rutinas ni tareas en segundo plano).
 LIVE_OWNER_CHANNELS = {None, "voice", "internal", "mobile"}
 _ALIAS = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
+
+
+def _slow_timeout() -> float:
+    try:
+        return max(30.0, min(170.0, float(os.getenv("LOCAL_TOOL_SLOW_TIMEOUT_SECONDS", "165"))))
+    except ValueError:
+        return 165.0
 
 
 class LocalToolError(ValueError):
@@ -60,7 +71,10 @@ class LocalToolService:
         folders = [str(item).strip().lower() for item in (capabilities.get("folders") or []) if _ALIAS.match(str(item).strip().lower())]
         clean = {"web": bool(capabilities.get("web")), "browser": bool(capabilities.get("browser")), "folders": sorted(set(folders))[:20],
                  # Claude Code con la cuenta del dueno: las tareas largas lo prefieren a la API (mas barato).
-                 "claude_code": bool(capabilities.get("claude_code")), "youtube": bool(capabilities.get("youtube"))}
+                 "claude_code": bool(capabilities.get("claude_code")), "youtube": bool(capabilities.get("youtube")),
+                 # Sitios donde Jarvis puede actuar en el Chrome real del dueno (Claude in Chrome); los fija el PC.
+                 "browser_sites": sorted({str(item).strip().lower() for item in (capabilities.get("browser_sites") or [])
+                                          if _SITE.match(str(item).strip().lower())})[:10]}
         self.store.heartbeat(agent.company_id, agent.agent_id, runner_id, str(label or runner_id)[:80], clean)
         return {"ok": True, "capabilities": clean}
 
@@ -77,7 +91,8 @@ class LocalToolService:
 
     def capabilities(self, agent: Any) -> dict[str, Any]:
         now = self.clock()
-        merged = {"web": False, "browser": False, "folders": set(), "online": False, "claude_code": False, "youtube": False}
+        merged = {"web": False, "browser": False, "folders": set(), "online": False, "claude_code": False, "youtube": False,
+                  "browser_sites": set()}
         for runner in self.store.runners(agent.company_id, agent.agent_id):
             if now - runner["last_seen"] > RUNNER_ONLINE_SECONDS:
                 continue
@@ -87,8 +102,10 @@ class LocalToolService:
             merged["browser"] = merged["browser"] or bool(caps.get("browser"))
             merged["claude_code"] = merged["claude_code"] or bool(caps.get("claude_code"))
             merged["youtube"] = merged["youtube"] or bool(caps.get("youtube"))
+            merged["browser_sites"] |= set(caps.get("browser_sites") or [])
             merged["folders"] |= set(caps.get("folders") or [])
         merged["folders"] = sorted(merged["folders"])
+        merged["browser_sites"] = sorted(merged["browser_sites"])
         return merged
 
     # ------------------------------------------------------------ agente
@@ -143,6 +160,17 @@ class LocalToolService:
                 "params": [{"name": "busqueda", "type": "string", "required": True,
                             "description": "Que poner, por ejemplo 'guaracha' o 'Los Prisioneros El baile de los que sobran'"}],
             })
+        if caps["browser_sites"] and channel in LIVE_OWNER_CHANNELS:
+            tools.append({
+                "name": "usar_navegador", "key": TOOL_BROWSER, "label": "Usar el navegador", "side_effect": "read",
+                "description": ("Hace una tarea corta en el Chrome real del usuario (clics, leer, ver algo), solo en estos sitios: "
+                                f"{', '.join(caps['browser_sites'])}. No inicia sesion, no compra, no publica ni envia nada. "
+                                "Para poner musica usa poner_en_youtube. Tarda hasta 2 minutos."),
+                "params": [{"name": "sitio", "type": "enum", "required": True, "enum": caps["browser_sites"],
+                            "description": "Sitio donde trabajar"},
+                           {"name": "instruccion", "type": "string", "required": True,
+                            "description": "Que hacer, en una o dos oraciones"}],
+            })
         return tools
 
     def execute_tool(self, agent: Any, key: str, args: dict[str, Any], session_id: str) -> dict[str, Any]:
@@ -155,7 +183,7 @@ class LocalToolService:
         if not self.capabilities(agent)["online"]:
             return {"ok": False, "error": "El PC del usuario esta desconectado: abre Jarvis en el escritorio"}
         job_id = self.store.create(agent.company_id, agent.agent_id, session_id, key, clean)
-        deadline = self.clock() + _timeout()
+        deadline = self.clock() + (_slow_timeout() if key in SLOW_TOOLS else _timeout())
         while self.clock() < deadline:
             job = self.store.get(job_id)
             if job and job["status"] == "done":
@@ -181,6 +209,18 @@ class LocalToolService:
             if re.search(r"https?://|www\.|\.(com|cl|net|org)\b", query, re.I):
                 raise LocalToolError("Solo se busca por nombre (cancion, artista o genero), no por direccion web")
             return {"busqueda": query[:150]}
+        if key == TOOL_BROWSER:
+            site = str(args.get("sitio") or "").strip().lower()
+            if site not in caps["browser_sites"]:
+                raise LocalToolError("Ese sitio no esta permitido para el navegador")
+            instruction = re.sub(r"\s+", " ", str(args.get("instruccion") or "")).strip()
+            if len(instruction) < 3:
+                raise LocalToolError("Indica que hacer en el navegador")
+            for host in re.findall(r"https?://([^/\s]+)", instruction, re.I):
+                host = host.lower().removeprefix("www.")
+                if host != site and not host.endswith("." + site):
+                    raise LocalToolError("La instruccion apunta a otro sitio")
+            return {"sitio": site, "instruccion": instruction[:500]}
         if key == TOOL_WEB_PAGE:
             url = str(args.get("url") or "").strip()
             if not re.match(r"^https?://[^\s/]+", url, re.I) or len(url) > 2000:
