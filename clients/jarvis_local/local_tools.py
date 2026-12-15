@@ -18,11 +18,13 @@ Solo lectura en esta etapa. Sin shell: cada herramienta es una funcion con argum
 
 from __future__ import annotations
 
+import difflib
 import fnmatch
 import ipaddress
 import json
 import os
 import socket
+import unicodedata
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
@@ -98,10 +100,42 @@ def resolve_inside(root: str, relative: str) -> Path:
     return target
 
 
+def _fold(text: str) -> str:
+    return "".join(ch for ch in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(ch))
+
+
+def similar_names(root: str, relative: str, want_dir: bool, limit: int = 5) -> list[str]:
+    """Nombres parecidos al ultimo tramo de la ruta, en su carpeta padre (para sugerir el nombre exacto)."""
+    rel = (relative or "").strip().replace("\\", "/").strip("/")
+    parent_rel, _, wanted = rel.rpartition("/")
+    if not wanted:
+        return []
+    try:
+        parent = resolve_inside(root, parent_rel)
+        items = [item for item in parent.iterdir() if not item.name.startswith(".") and not is_sensitive(item)
+                 and item.is_dir() == want_dir]
+    except (LocalToolRefused, OSError):
+        return []
+    term = _fold(wanted)
+    names = {_fold(item.name): (f"{parent_rel}/{item.name}" if parent_rel else item.name) for item in items}
+    hits = [name for key, name in names.items() if term in key or key in term]
+    hits += [names[key] for key in difflib.get_close_matches(term, list(names), n=limit, cutoff=0.6) if names[key] not in hits]
+    return hits[:limit]
+
+
+def _missing(root: str, relative: str, want_dir: bool) -> LocalToolRefused:
+    what = "esa carpeta" if want_dir else "ese archivo"
+    hints = similar_names(root, relative, want_dir)
+    if hints:
+        return LocalToolRefused(f"No existe {what} con ese nombre exacto. Parecidos: {'; '.join(hints)}. "
+                                "Vuelve a pedirlo con uno de esos nombres.")
+    return LocalToolRefused(f"No existe {what}. Lista la carpeta de arriba para ver los nombres exactos.")
+
+
 def list_files(root: str, relative: str = "") -> dict[str, Any]:
     folder = resolve_inside(root, relative)
     if not folder.is_dir():
-        raise LocalToolRefused("No es una carpeta")
+        raise _missing(root, relative, True)
     entries = []
     for item in sorted(folder.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
         if item.name.startswith(".") or is_sensitive(item):
@@ -123,7 +157,7 @@ def list_files(root: str, relative: str = "") -> dict[str, Any]:
 def read_file(root: str, relative: str) -> dict[str, Any]:
     path = resolve_inside(root, relative)
     if not path.is_file():
-        raise LocalToolRefused("No existe ese archivo")
+        raise _missing(root, relative, False)
     size = path.stat().st_size
     if size > MAX_FILE_BYTES:
         raise LocalToolRefused(f"El archivo es muy grande ({size // 1024} KB); el maximo es {MAX_FILE_BYTES // 1024} KB")

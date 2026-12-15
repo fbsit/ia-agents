@@ -187,3 +187,20 @@ def test_dispatch_respects_config(folder: Path) -> None:
     with pytest.raises(pc.LocalToolRefused, match="Carpeta"):
         pc.execute(config, "local.read_file", {"carpeta": "sistema", "ruta": "a.txt"})
     assert pc.capabilities(config) == {"web": False, "browser": False, "folders": ["documentos"]}
+
+
+def test_a_wrong_name_gets_the_similar_real_names(tmp_path: Path) -> None:
+    root = tmp_path / "escritorio"
+    (root / "Cuprum preimputadores").mkdir(parents=True)
+    (root / "ClubHx").mkdir()
+    (root / "notas cuprum.txt").write_text("hola", encoding="utf-8")
+    (root / ".env").write_text("SECRET=1", encoding="utf-8")
+    with pytest.raises(pc.LocalToolRefused) as folder_error:
+        pc.list_files(str(root), "CUPRUM")
+    assert "Cuprum preimputadores" in str(folder_error.value) and "ClubHx" not in str(folder_error.value)
+    with pytest.raises(pc.LocalToolRefused) as file_error:
+        pc.read_file(str(root), "nota cuprum.txt")
+    assert "notas cuprum.txt" in str(file_error.value)
+    with pytest.raises(pc.LocalToolRefused) as none_error:
+        pc.list_files(str(root), "proyecto inexistente")
+    assert "Lista la carpeta de arriba" in str(none_error.value) and ".env" not in str(none_error.value)
