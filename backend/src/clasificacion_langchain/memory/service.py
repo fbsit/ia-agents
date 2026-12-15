@@ -164,6 +164,13 @@ bajo el topico del gusto (ej. "gustos/anime"); si el usuario dice que algo ya no
 gusta el anime." con sentiment negativo); nunca guardes contrasenas, tokens, numeros de tarjeta ni datos de salud, religion, politica u
 orientacion sexual (marca sensitive_category). Si no hay nada util devuelve {"memories": []}."""
 
+PERSISTENT_MEMORY_NOTE = (
+    "Tienes memoria persistente con esta persona: lo que te cuente sobre ella, su familia, amigos, gustos, planes y "
+    "pendientes se guarda solo despues de cada mensaje (salvo claves y datos de salud, religion, politica o finanzas). "
+    "Cuando te cuente algo asi, tomalo con naturalidad y confirma que lo recordaras; nunca digas que no puedes guardar "
+    "informacion personal. La biblioteca del equipo es otra cosa: es para conocimiento de trabajo, no para datos personales."
+)
+
 RECONCILE_SYSTEM = """RECONCILIACION DE MEMORIA. Recibes un hecho candidato y memorias existentes del mismo usuario. Decide UNA accion y
 devuelve SOLO JSON {"action": "ADD"|"UPDATE"|"REINFORCE"|"SUPERSEDE"|"NOOP", "target_id": id o null, "content": oracion final o null}.
 ADD: es un hecho nuevo. UPDATE: complementa una memoria existente (content = fusion). REINFORCE: es el mismo hecho ya guardado.
@@ -307,7 +314,12 @@ class MemoryService:
                 pass
         used, upcoming = self.retrieve(agent, config, subject, mode, session_id, message)
         context["used"] = [self.public_item(item, brief=True) for item in upcoming + used]
-        context["block"] = self.render_block(config, upcoming, used)
+        block = self.render_block(config, upcoming, used)
+        if mode == "persistent":
+            # Sin esta nota, un agente sin recuerdos todavia cree que no puede recordar y se niega ("no puedo guardar
+            # informacion personal"), confundiendo la memoria con la biblioteca del equipo.
+            block = (block + "\n\n" if block else "") + PERSISTENT_MEMORY_NOTE
+        context["block"] = block
         self.store.touch_used([item["id"] for item in upcoming + used])
         return context
 

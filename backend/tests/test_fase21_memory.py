@@ -388,3 +388,16 @@ def test_memory_due_trigger_fires_once(env) -> None:
     assert env["memory"].scan_due(other_tenant, lambda reg, payload: fired.append(payload)) == 0
     assert re.match(r"^nlid_", env["client"].post(f"/internal/ai/agents/{env['agent_id']}/memory/identity-secret/rotate",
                                                   headers=env["internal"]).json()["identity"]["secret_once"])
+
+
+def test_persistent_memory_tells_the_agent_it_remembers_even_without_memories(env) -> None:
+    from clasificacion_langchain.memory.service import PERSISTENT_MEMORY_NOTE
+
+    memory, agent = env["memory"], _agent(env)
+    subject = MemorySubject("console", "u-test", True)
+    _config(env, mode="persistent")
+    context = memory.prepare_turn(agent, session_id="s-nota", subject=subject, channel="mobile", message="mi amigo Juan cumple el lunes")
+    # Sin recuerdos todavia, el agente igual sabe que lo que le cuentan se guarda (antes se negaba a "guardar datos personales").
+    assert context["block"] == PERSISTENT_MEMORY_NOTE
+    _config(env, mode="session")
+    assert PERSISTENT_MEMORY_NOTE not in memory.prepare_turn(agent, session_id="s-nota2", subject=subject, channel="mobile", message="hola")["block"]
