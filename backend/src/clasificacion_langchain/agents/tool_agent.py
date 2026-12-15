@@ -1189,6 +1189,8 @@ _ROUTINE_INTENT = re.compile(r"\b((arm|cre|program|configur|hac|agreg|dej)[a-z]*
                              r"cada (d[ií]a|ma[ñn]ana|tarde|noche|lunes|martes|mi[eé]rcoles|jueves|viernes|semana|\d+ ?(h|horas?|min))|"
                              r"recu[eé]rd[a-z]*me|av[ií]s[a-z]*me)\b", re.I)
 _TASK_INTENT = re.compile(r"\b(encarg[a-z]*|tareas?|investig[a-z]*)\b", re.I)
+# "¿Que tenia que hacer a las 9?" pregunta por lo programado, no pide programar: una pregunta no fuerza crear nada.
+_QUESTION = re.compile(r"\?|^\W*(qu[eé]|cu[aá]l(es)?|cu[aá]ndo|cu[aá]nt[oa]s?|c[oó]mo|d[oó]nde|tengo|ten[ií]a|hay|me (dijiste|recordaste))\b", re.I)
 
 
 def intent_tool(messages: list[dict[str, Any]], by_name: dict[str, Any]) -> str | None:
@@ -1196,7 +1198,8 @@ def intent_tool(messages: list[dict[str, Any]], by_name: dict[str, Any]) -> str 
     text = str((last or {}).get("content") or "") if isinstance((last or {}).get("content"), str) else ""
     if not text:
         return None
-    if "programar_rutina" in by_name and _ROUTINE_INTENT.search(text) and not _TASK_INTENT.search(text):
+    if ("programar_rutina" in by_name and _ROUTINE_INTENT.search(text) and not _TASK_INTENT.search(text)
+            and not _QUESTION.search(text)):
         return "programar_rutina"
     if _WRITE_INTENT.search(text) or _LATER_INTENT.search(text):
         return None

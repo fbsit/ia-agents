@@ -58,6 +58,17 @@ class RoutineAgentTools:
             },
         ]
 
+    def _existing(self, agent: Any, name: str, schedule: dict[str, Any]) -> dict[str, Any] | None:
+        """Una rutina con el mismo nombre y el mismo horario ya guardada."""
+        wanted = " ".join(name.lower().split())
+        for item in self.service.store.list(agent.company_id, agent.agent_id):
+            current = item.get("schedule") or {}
+            if (wanted and " ".join(str(item.get("name") or "").lower().split()) == wanted
+                    and current.get("kind") == schedule.get("kind")
+                    and str(current.get("time") or current.get("hours") or "") == str(schedule.get("time") or schedule.get("hours") or "")):
+                return item
+        return None
+
     def execute_tool(self, agent: Any, key: str, args: dict[str, Any], session_id: str) -> dict[str, Any]:
         try:
             if key == TOOL_KEY_CREATE:
@@ -66,6 +77,13 @@ class RoutineAgentTools:
                 else:
                     schedule = {"kind": "daily", "time": str(args.get("hora") or ""), "days": args.get("dias") or "todos"}
                 prompt = str(args.get("instruccion") or "")
+                same = self._existing(agent, str(args.get("nombre") or ""), schedule)
+                if same is not None:
+                    # Ya existe (el modelo la volvio a proponer al leer el historial): no se duplica.
+                    view = self.service.view(same)
+                    return {"ok": True, "output": {"ok": True, "action": "routines.exists",
+                                                   "resumen": f"La rutina «{same['name']}» ya estaba programada: {view['schedule_label']}. No la dupliqué.",
+                                                   "rutina": same["name"]}}
                 # El dueno confirmo esta rutina en su canal: si lee correo o agenda y la lectura en el navegador esta
                 # activada, queda autorizada (no se le vuelve a preguntar con boton).
                 browser = self.service.store.settings(agent.company_id, agent.agent_id)["browser_read"] and self.service.needs_browser(prompt)

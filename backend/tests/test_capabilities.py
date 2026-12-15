@@ -130,6 +130,8 @@ def test_agenda_is_forced_but_scheduling_a_routine_is_not_reading_now() -> None:
     assert intent_tool(user("recuérdame mañana llamar al banco"), with_routines) == "programar_rutina"
     assert intent_tool(user("encárgate de investigar proveedores todos los días"), with_routines) is None
     assert intent_tool(user("¿qué rutinas tengo?"), with_routines) is None
+    assert intent_tool(user("qué tenía que hacer todos los días a las 9"), with_routines) is None
+    assert intent_tool(user("¿me recordaste algo para las 9 todos los días?"), with_routines) is None
     assert intent_tool(user("qué tengo hoy en mi agenda"), with_routines) == "revisar_agenda"
 
 
@@ -238,6 +240,9 @@ def test_a_routine_the_owner_confirmed_in_chat_is_already_authorized() -> None:
     service.set_browser_read(agent, False)
     out = tools.execute_tool(agent, "routines.create", {"nombre": "Agenda", "instruccion": "Resume mi agenda", "hora": "09:00"}, "s")
     assert "actívalo en Agente → Rutinas" in out["output"]["resumen"]
+    again = tools.execute_tool(agent, "routines.create", {"nombre": "agenda ", "instruccion": "Resume mi agenda", "hora": "09:00"}, "s")
+    assert again["output"]["action"] == "routines.exists"
+    assert len(service.store.list(agent.company_id, agent.agent_id)) == 2
 
 
 def test_owner_buttons_authorize_a_routine_and_answer_a_route_proposal() -> None:
