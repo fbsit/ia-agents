@@ -59,6 +59,11 @@ class TenantLlmSettingsService:
         self.default_openai_model = default_openai_model
         self.default_anthropic_model = default_anthropic_model
 
+    def saved(self, company_id: str) -> TenantLlmSettings | None:
+        """Lo que el tenant guardo de verdad (None si nunca configuro nada: rigen el agente y el entorno)."""
+        normalized_company_id = company_id.strip().lower()
+        return self.store.get(normalized_company_id) if normalized_company_id else None
+
     def get(self, company_id: str) -> TenantLlmSettings:
         normalized_company_id = company_id.strip().lower()
         if not normalized_company_id:

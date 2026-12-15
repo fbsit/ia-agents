@@ -3149,8 +3149,11 @@ class AgentService:
             return model_override.strip()
 
         if self.llm_settings_service is not None:
-            tenant_settings = self.llm_settings_service.get(company_id)
-            if tenant_settings.openai_model.strip():
+            # Solo un modelo que el tenant guardo manda sobre el del agente; el valor por defecto del servicio no
+            # (antes pisaba el modelo elegido en el agente cuando el tenant nunca habia configurado nada).
+            saved = getattr(self.llm_settings_service, "saved", None)
+            tenant_settings = saved(company_id) if callable(saved) else self.llm_settings_service.get(company_id)
+            if tenant_settings is not None and tenant_settings.openai_model.strip():
                 return tenant_settings.openai_model.strip()
 
         if agent_openai_model.strip():
