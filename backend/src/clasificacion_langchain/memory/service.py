@@ -162,7 +162,11 @@ Reglas: ignora saludos, cortesia y preguntas sin datos personales; si el usuario
 la importancia es >= 4; las fechas futuras se resuelven a fecha ABSOLUTA usando la fecha actual indicada; un gusto va como preferencia
 bajo el topico del gusto (ej. "gustos/anime"); si el usuario dice que algo ya no es asi, genera el hecho nuevo (ej. "Al usuario ya no le
 gusta el anime." con sentiment negativo); nunca guardes contrasenas, tokens, numeros de tarjeta ni datos de salud, religion, politica u
-orientacion sexual (marca sensitive_category). Si no hay nada util devuelve {"memories": []}."""
+orientacion sexual (marca sensitive_category). Si un mensaje mezcla un dato sensible con otros, separa: el dato sensible va
+en su propio elemento marcado y los demas hechos se devuelven igual, redactados sin el dato sensible (ej. de "Juan es un amigo gay"
+sale "Juan es amigo del usuario." como relacion y aparte el dato marcado). Si el usuario dice su nombre o quien es, guardalo como
+perfil (ej. "El usuario se llama Felipe Benitez."). Las personas que menciona (familia, amigos, colegas) van como relacion con su
+nombre completo. Si no hay nada util devuelve {"memories": []}."""
 
 PERSISTENT_MEMORY_NOTE = (
     "Tienes memoria persistente con esta persona: lo que te cuente sobre ella, su familia, amigos, gustos, planes y "
