@@ -56,7 +56,8 @@ def owner_env(env):  # noqa: F811
 
 
 def _sent(env) -> list[dict]:
-    return [json.loads(request.content) for request in env["graph"].requests if request.method == "POST"]
+    return [json.loads(request.content) for request in env["graph"].requests
+            if request.method == "POST" and not request.url.path.endswith("/media")]
 
 
 def test_owner_numbers_are_normalized_and_validated(owner_env) -> None:
@@ -184,3 +185,46 @@ def test_owner_only_connection_ignores_every_other_number(owner_env) -> None:
 
     assert _post(owner_env, _message("wamid.x2", OWNER))["sent"] == 1
     assert owner_env["calls"][-1]["channel"] == "mobile"
+
+
+class _FakeVoice:
+    def __init__(self, spoken_text: str = "Hoy tienes reunion con Cuprum a las 10:00.", fail: bool = False) -> None:
+        self.spoken_text, self.fail, self.calls = spoken_text, fail, []
+
+    def speak(self, agent, text, **kwargs):
+        self.calls.append((text, kwargs))
+        if self.fail:
+            raise RuntimeError("tts caido")
+        import base64
+        return {"spoken_text": self.spoken_text, "audio_base64": base64.b64encode(b"ID3-mp3").decode(), "mime_type": "audio/mpeg",
+                "provider": "edge"}
+
+
+def _voice_note(env, voice):
+    from clasificacion_langchain.channels.whatsapp_owner import handle_owner_message
+
+    env["runtime"].voice_service = voice
+    agent = env["runtime"].agent_service.repository.get_agent(env["agent_id"]) if hasattr(env["runtime"].agent_service.repository, "get_agent") else None
+    agent = agent or env["runtime"].agent_service.get_agent(env["agent_id"])
+    incoming = SimpleNamespace(message_type="audio", text="que tengo hoy", from_number=OWNER, session_id=OWNER, phone_number_id=PHONE)
+    return handle_owner_message(env["runtime"], agent, incoming, get_service().store.by_phone(PHONE))
+
+
+def test_a_voice_note_from_the_owner_is_answered_with_a_voice_note(owner_env) -> None:
+    voice = _FakeVoice()
+    assert _voice_note(owner_env, voice)
+    sent = _sent(owner_env)
+    audio = [body for body in sent if body.get("type") == "audio"]
+    assert audio and audio[-1]["audio"] == {"id": "media.123"} and audio[-1]["to"] == OWNER
+    assert not [body for body in sent if body.get("type") == "text"]  # respuesta corta: solo el audio
+    assert voice.calls[0][1]["rest_note"] == "Te dejé el resto por escrito."
+
+
+def test_long_answers_add_the_full_text_and_a_tts_failure_falls_back_to_text(owner_env) -> None:
+    assert _voice_note(owner_env, _FakeVoice(spoken_text="Primera parte. Te dejé el resto por escrito."))
+    kinds = [body.get("type") for body in _sent(owner_env)]
+    assert kinds[-2:] == ["audio", "text"]
+
+    owner_env["graph"].requests.clear()
+    assert _voice_note(owner_env, _FakeVoice(fail=True))
+    assert [body.get("type") for body in _sent(owner_env)] == ["text"]

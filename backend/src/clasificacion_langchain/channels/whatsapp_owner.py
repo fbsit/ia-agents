@@ -23,6 +23,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 MOBILE_CHANNEL = "mobile"
+TRUNCATED_SPEECH = "Te dejé el resto por escrito."  # cierre del audio cuando la respuesta no cabe entera
 WINDOW_SECONDS = 24 * 3600 - 300  # margen para no chocar con el corte de Meta
 _BUTTON = re.compile(r"^(cfm|cnl|apr|rej|tap|trj):([A-Za-z0-9_-]{6,80})$")
 
@@ -46,7 +47,37 @@ def handle_owner_message(runtime: Any, agent: Any, incoming: Any, row: dict[str,
     pending = getattr(answer, "pending_action", None)
     if isinstance(pending, dict) and pending.get("action_id"):
         return send_buttons(agent, str(incoming.from_number), answer.answer, pending_buttons(pending))
+    # Si el dueno hablo, se le responde hablando (la voz del agente); si algo falla, va el texto.
+    if incoming.message_type in {"audio", "voice"} and send_voice_reply(runtime, agent, incoming, answer.answer):
+        return True
     return _send_text(agent, incoming, answer.answer)
+
+
+def send_voice_reply(runtime: Any, agent: Any, incoming: Any, text: str) -> bool:
+    """Nota de voz con la respuesta (voz configurada en Agente -> Voz). Si la respuesta es mas larga que lo que se lee
+    en voz alta, el texto completo va despues en un mensaje aparte. False si no se pudo: el que llama manda el texto."""
+    import base64
+
+    from clasificacion_langchain.channels.whatsapp_connections import WhatsAppConnectionError, get_service
+
+    voice = getattr(runtime, "voice_service", None)
+    service = get_service()
+    row = service.store.by_agent(agent.agent_id) if service is not None else None
+    if voice is None or row is None or row["company_id"] != agent.company_id or not (text or "").strip():
+        return False
+    try:
+        spoken = voice.speak(agent, text, rest_note=TRUNCATED_SPEECH)
+        client = service.client(row)
+        media_id = client.upload_media(row["phone_number_id"], base64.b64decode(spoken["audio_base64"]), spoken["mime_type"])
+        client.send_audio(row["phone_number_id"], str(incoming.from_number), media_id)
+    except (WhatsAppConnectionError, Exception) as exc:  # noqa: BLE001 - sin voz se responde por texto
+        logger.warning("whatsapp_owner_voice_failed agent_id=%s detail=%s", agent.agent_id, exc)
+        return False
+    logger.info("whatsapp_owner_voice_sent agent_id=%s provider=%s chars=%s", agent.agent_id, spoken.get("provider"),
+                len(spoken.get("spoken_text") or ""))
+    if str(spoken.get("spoken_text") or "").endswith(TRUNCATED_SPEECH):
+        _send_text(agent, incoming, text)  # lo que no cabia en el audio
+    return True
 
 
 def owner_subject(runtime: Any, agent: Any, number: str) -> Any:

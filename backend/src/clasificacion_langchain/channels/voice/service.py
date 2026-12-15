@@ -83,9 +83,10 @@ class VoiceService:
             raise VoiceError(str(exc), status_code=502) from exc
         return {"text": text, "provider": provider, "ms": _ms(started)}
 
-    def speak(self, agent: Any, text: str, *, voice: str | None = None, rate: int | None = None) -> dict[str, Any]:
+    def speak(self, agent: Any, text: str, *, voice: str | None = None, rate: int | None = None,
+              rest_note: str = "Te dejé el resto en pantalla.") -> dict[str, Any]:
         config = self.settings.get(agent)
-        spoken = providers.speakable(text, int(config["max_spoken_chars"]))
+        spoken = providers.speakable(text, int(config["max_spoken_chars"]), rest_note)
         if not spoken:
             raise VoiceError("No hay texto para leer")
         started = time.perf_counter()

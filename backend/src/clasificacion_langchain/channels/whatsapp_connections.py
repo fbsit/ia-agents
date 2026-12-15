@@ -272,6 +272,21 @@ class GraphClient:
         messages = result.get("messages") or []
         return str(messages[0].get("id") or "") if messages and isinstance(messages[0], dict) else ""
 
+    def upload_media(self, phone_number_id: str, data: bytes, mime_type: str, filename: str = "respuesta.mp3") -> str:
+        """Sube un archivo a Meta (POST /{phone}/media) y devuelve su media id para mandarlo en un mensaje."""
+        result = self._request("POST", f"{phone_number_id}/media", data={"messaging_product": "whatsapp", "type": mime_type},
+                               files={"file": (filename, data, mime_type)})
+        media_id = str(result.get("id") or "")
+        if not media_id:
+            raise WhatsAppConnectionError("Meta no devolvio el id del archivo subido", 502)
+        return media_id
+
+    def send_audio(self, phone_number_id: str, to: str, media_id: str) -> str:
+        payload = {"messaging_product": "whatsapp", "to": to, "type": "audio", "audio": {"id": media_id}}
+        result = self._request("POST", f"{phone_number_id}/messages", json=payload)
+        messages = result.get("messages") or []
+        return str(messages[0].get("id") or "") if messages and isinstance(messages[0], dict) else ""
+
     def send_text(self, phone_number_id: str, to: str, text: str) -> str:
         payload = {"messaging_product": "whatsapp", "to": to, "type": "text", "text": {"preview_url": False, "body": text}}
         result = self._request("POST", f"{phone_number_id}/messages", json=payload)

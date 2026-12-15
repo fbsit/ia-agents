@@ -35,6 +35,8 @@ class MockGraph:
         if request.method == "GET":
             return httpx.Response(200, json={"display_phone_number": "+56 9 1234 5678", "verified_name": "Tienda Demo",
                                              "quality_rating": "GREEN", "id": request.url.path.rsplit("/", 1)[-1]})
+        if request.url.path.endswith("/media"):  # subida de un archivo (nota de voz)
+            return httpx.Response(200, json={"id": "media.123"})
         return httpx.Response(200, json={"messaging_product": "whatsapp", "messages": [{"id": f"wamid.{len(self.requests)}"}]})
 
 

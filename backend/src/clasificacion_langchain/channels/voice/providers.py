@@ -272,7 +272,7 @@ _SPEECH_CLEANUP = [
 ]
 
 
-def speakable(text: str, max_chars: int = 600) -> str:
+def speakable(text: str, max_chars: int = 600, rest_note: str = "Te dejé el resto en pantalla.") -> str:
     """Texto apto para leer en voz alta: sin markdown ni URLs, y acotado (el detalle queda en pantalla)."""
     value = text or ""
     for pattern, replacement in _SPEECH_CLEANUP:
@@ -283,7 +283,7 @@ def speakable(text: str, max_chars: int = 600) -> str:
     cut = value[:max_chars]
     end = max(cut.rfind(". "), cut.rfind("? "), cut.rfind("! "))
     cut = cut[: end + 1] if end > max_chars * 0.5 else cut.rsplit(" ", 1)[0] + "."
-    return f"{cut} Te dejé el resto en pantalla."
+    return f"{cut} {rest_note}"
 
 
 # ====================================================================== cadenas
