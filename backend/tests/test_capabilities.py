@@ -55,7 +55,7 @@ def test_map_groups_tools_by_capability_and_names_the_missing_ones() -> None:
     text = capabilities.capability_prompt(tools)
     assert "Leer correo: revisar_correo (Chrome del PC, solo lectura)" in text
     assert "Ver agenda / calendario: sin via directa" in text  # dice que falta y como conectarlo
-    assert "usar_navegador (Chrome del PC: outlook.office.com)" in text
+    assert "usar_navegador (Claude Code con el Chrome del PC: outlook.office.com)" in text
     assert "NO la ejecutes todavia" in text
     # Un bot sin herramientas del dueno (vendedor, widget) no recibe el mapa.
     assert capabilities.capability_prompt([tool("buscar_producto", kind="flow")]) == ""

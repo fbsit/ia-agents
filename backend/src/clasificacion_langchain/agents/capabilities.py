@@ -41,13 +41,15 @@ def _via(tool: Any) -> str:
     if key.startswith("local.mail_read") or key.startswith("local.calendar_read"):
         return "Chrome del PC, solo lectura"
     if key == "local.browser_task":
-        return "Chrome del PC: " + ", ".join(_browser_sites(tool))
+        return "Claude Code con el Chrome del PC: " + ", ".join(_browser_sites(tool))
     if kind == "local":
         return "PC del dueno"
     if key.startswith(("gmail.", "google.")):
         return "conector de Google (API)"
     if key.startswith(("outlook.", "microsoft.", "slack.")):
         return "conector (API)"
+    if kind == "coding":
+        return "Claude Code en el PC, solo cambios o consultas de codigo en un repositorio"
     if name == "encargar_tarea":
         return "tarea larga en segundo plano (con plan y aprobacion)"
     return "herramienta"
@@ -102,7 +104,10 @@ def capability_prompt(tools: list[Any]) -> str:
         "Antes de decir que no puedes o que no tienes acceso a algo, revisa este mapa: si una herramienta lo cubre, usala. "
         "Si no hay via directa pero otra sirve (por ejemplo leer el calendario de Outlook en el Chrome del PC, o encargar "
         "una tarea para investigar), NO la ejecutes todavia: proponla en una frase y pregunta si la usas. Si no hay ninguna "
-        "via, di que falta y como conectarlo. Nunca uses una via alternativa para escribir, enviar o borrar.\n"
+        "via, di que falta y como conectarlo, y ofrece lo mas cercano que si puedes hacer del mapa (no ofrezcas "
+        "instrucciones genericas para que lo haga el dueno). Nunca uses una via alternativa para escribir, enviar o borrar. "
+        "Si el dueno pregunta que puedes hacer, responde con este mapa en concreto (lo que hay y por que via, y lo que "
+        "falta conectar), no con una lista generica.\n"
     )
 
 
