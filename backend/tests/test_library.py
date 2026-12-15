@@ -531,3 +531,34 @@ def test_mcp_library_only_keeps_personal_documents_out_of_the_answer() -> None:
     assert seen[-1] == ["1712-abc-biblioteca-ent1.md"]  # solo la biblioteca
     assert source_allowed("finanzas-personales.pdf")  # el alcance no se escapa fuera de la pregunta
     assert service.save_settings(agent, enabled=True, review_threshold=0.7)["mcp_library_only"] is True  # None = no cambia
+
+
+BIPBOP_TEXT = (
+    "Postulacion a BipBop.cl (Software Engineer) completada via MCP. Pasos: consentimiento, informe de trabajo con "
+    "agentes (52 sesiones revisadas), respuestas a preguntas y envio del CV en PDF limpio."
+)
+
+
+def test_search_brings_the_detail_of_the_best_entry_and_warns_against_mixing() -> None:
+    llm = FakeLlm()
+    tools, service, agent = build_tools(llm)
+    llm.responses.append(classification())
+    service.submit(agent, text=PROCESS_TEXT, author="ana", source="mcp", client="Cuprum")
+    llm.responses.append(classification(kind="referencia", system="Herramientas de agentes", title="Postulacion a BipBop.cl",
+                                        tags=["postulacion", "BipBop"], summary="Este documento detalla el proceso.",
+                                        body="Pasos: 1. Consentimiento. 2. Informe con 52 sesiones. 3. CV en PDF limpio."))
+    service.submit(agent, text=BIPBOP_TEXT, author="ana", source="mcp")
+
+    found = tools.execute_tool(agent, "library.search", {"consulta": "postulacion BipBop"}, "s1")["output"]
+    first = found["resultados"][0]
+    # El resumen generico no basta: el mejor resultado ya trae el detalle con los pasos.
+    assert first["titulo"] == "Postulacion a BipBop.cl" and "52 sesiones" in first["detalle"] and first["partes"] == 1
+    assert all("detalle" not in item for item in found["resultados"][1:])
+    assert "no mezcles" in found["nota"]
+
+
+def test_system_prompt_tells_the_model_not_to_mix_documents() -> None:
+    from clasificacion_langchain.agents.tool_agent import build_system_prompt
+
+    prompt = build_system_prompt(objective=None, tone=None, system_rules=None, context_block="", tools=[])
+    assert "Nunca mezcles" in prompt and "antes de decir que no hay informacion" in prompt

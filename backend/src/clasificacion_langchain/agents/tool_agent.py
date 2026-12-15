@@ -1168,6 +1168,10 @@ def build_system_prompt(*, objective: str | None, tone: str | None, system_rules
           "si el total no es exacto di 'aprox.' o '~'; si no hay total, di solo cuantos muestras y si hay mas.\n"
         + "Si el usuario pide ver mas o los siguientes resultados, llama la misma herramienta con pagina_siguiente=true.\n"
         + "Si la respuesta usa el conocimiento recuperado, basate solo en el.\n"
+        + "Cada fragmento o entrada es un documento distinto: usa solo los que tratan lo que se pregunta (mira su titulo) e "
+          "ignora los demas aunque aparezcan. Nunca mezcles en una respuesta datos de documentos de temas o clientes distintos. "
+          "Si ninguno trata lo que se pregunta, dilo en vez de describir otro documento. Si un fragmento solo trae el encabezado "
+          "o el resumen y necesitas el detalle, leelo con la herramienta de lectura antes de decir que no hay informacion.\n"
         + "Conocimiento recuperado:\n"
         + (injection.wrap("conocimiento", context_block, injection.scan(context_block)) if context_block else "(sin contexto relevante)")
     )

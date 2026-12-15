@@ -87,8 +87,15 @@ class LibraryAgentTools:
                 if not results and args.get("cliente"):
                     return {"ok": True, "output": {"resultados": [], "nota": f"No hay entradas de {args['cliente']} que coincidan. "
                                                    "Dilo asi; no respondas con informacion de otro cliente."}}
-                return {"ok": True, "output": {"resultados": [self._compact(item) for item in results]} if results
-                        else {"resultados": [], "nota": "No hay entradas que coincidan en la biblioteca."}}
+                if not results:
+                    return {"ok": True, "output": {"resultados": [], "nota": "No hay entradas que coincidan en la biblioteca."}}
+                compact = [self._compact(item) for item in results]
+                # El mejor resultado trae su detalle: el resumen del clasificador suele ser generico y un modelo
+                # chico respondia "no hay informacion" sin pedir leer_entrada_biblioteca.
+                compact[0].update(self._first_page(agent, results[0]["entry_id"]))
+                return {"ok": True, "output": {"resultados": compact, "nota": (
+                    "El primer resultado incluye su detalle; los demas solo el resumen. Responde solo con las entradas cuyo "
+                    "titulo corresponda a lo que se pregunta y no mezcles entradas de temas distintos.")}}
             if key == TOOL_KEY_READ:
                 entry = self.service.read(agent, str(args.get("entry_id") or "").strip())
                 body = entry["body"]
@@ -109,6 +116,13 @@ class LibraryAgentTools:
         except (LibraryError, LibraryNotFound) as exc:
             return {"ok": False, "error": str(exc)}
         return {"ok": False, "error": f"Herramienta desconocida: {key}"}
+
+    def _first_page(self, agent: Any, entry_id: str) -> dict[str, Any]:
+        try:
+            body = self.service.read(agent, entry_id)["body"]
+        except (LibraryError, LibraryNotFound):
+            return {}
+        return {"detalle": body[:READ_PAGE_CHARS], "partes": max(1, -(-len(body) // READ_PAGE_CHARS))}
 
     @staticmethod
     def _compact(item: dict[str, Any]) -> dict[str, Any]:
