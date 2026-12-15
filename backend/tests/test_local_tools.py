@@ -186,7 +186,7 @@ def test_dispatch_respects_config(folder: Path) -> None:
         pc.execute(config, "local.web_search", {"consulta": "hola"})
     with pytest.raises(pc.LocalToolRefused, match="Carpeta"):
         pc.execute(config, "local.read_file", {"carpeta": "sistema", "ruta": "a.txt"})
-    assert pc.capabilities(config) == {"web": False, "browser": False, "folders": ["documentos"], "youtube": False, "browser_sites": [], "browser_read_only": []}
+    assert pc.capabilities(config) == {"web": False, "browser": False, "folders": ["documentos"], "youtube": False, "browser_sites": [], "browser_read_only": [], "screenshot": False}
 
 
 def test_a_wrong_name_gets_the_similar_real_names(tmp_path: Path) -> None:
@@ -373,3 +373,91 @@ def test_obvious_requests_force_the_matching_tool_only_on_the_first_step() -> No
     client.complete("sys", user("revisa mi correo"), [tool])
     assert bodies[0]["tool_choice"] == {"type": "function", "function": {"name": "revisar_correo"}}
     assert "tool_choice" not in bodies[1]
+
+
+# ------------------------------------------------------------------ captura de pantalla
+
+
+def _jpeg_b64() -> str:
+    import base64
+
+    from PIL import Image
+
+    return pc.take_screenshot(grab=lambda: Image.new("RGB", (3000, 1600), (20, 40, 60)))["imagen_b64"] or base64.b64encode(b"").decode()
+
+
+def test_pc_screenshot_is_a_small_jpeg_and_off_by_default() -> None:
+    import base64
+
+    from PIL import Image
+
+    shot = pc.take_screenshot(grab=lambda: Image.new("RGB", (3840, 2160), (200, 10, 10)))
+    data = base64.b64decode(shot["imagen_b64"])
+    assert data.startswith(b"\xff\xd8") and len(data) <= pc.SCREENSHOT_MAX_BYTES
+    assert max(shot["ancho"], shot["alto"]) <= pc.SCREENSHOT_MAX_SIDE
+    config = {"carpetas": {}, "web": True, "navegador": True, "sitios_navegador": [], "sitios_solo_lectura": []}
+    assert pc.capabilities(config)["screenshot"] is False
+    with pytest.raises(pc.LocalToolRefused):
+        pc.execute(config, "local.screenshot", {})
+
+
+def test_screenshot_only_for_the_owner_on_whatsapp_and_the_model_never_sees_the_image() -> None:
+    svc, agent = service(), Agent()
+    svc.heartbeat(agent, "pc", "PC", {"web": True, "screenshot": True})
+    for channel in ("voice", "internal", "schedule", "task", "whatsapp", "api", "mcp"):
+        assert "captura_de_pantalla" not in {item["name"] for item in svc.tool_defs(agent, channel)}
+    tool = next(item for item in svc.tool_defs(agent, "mobile") if item["name"] == "captura_de_pantalla")
+    assert tool["side_effect"] == "write"  # pide confirmacion
+    image = _jpeg_b64()
+
+    def runner() -> None:
+        import time
+        for _ in range(50):
+            job = svc.claim(agent, "pc")
+            if job:
+                assert job["tool"] == "local.screenshot" and job["args"] == {}
+                svc.complete(agent, job["job_id"], "pc", True, {"imagen_b64": image, "mime": "image/jpeg"}, None)
+                return
+            time.sleep(0.05)
+
+    thread = threading.Thread(target=runner)
+    thread.start()
+    result = svc.execute_tool(agent, "local.screenshot", {"motivo": "ver"}, "s1")
+    thread.join()
+    assert result["ok"] and "imagen_b64" not in str(result["output"])
+    data = svc.take_screenshot_image(agent, result["execution_id"])
+    assert data is not None and data[0].startswith(b"\xff\xd8") and data[1] == "image/jpeg"
+    assert svc.take_screenshot_image(agent, result["execution_id"]) is None  # se entrega una sola vez y se borra
+    assert "imagen_b64" not in str(svc.store.get(result["execution_id"])["result"])
+    assert svc.take_screenshot_image(Agent(company_id="otra"), result["execution_id"]) is None
+
+
+def test_whatsapp_owner_sends_the_screenshot_as_an_image() -> None:
+    from types import SimpleNamespace
+
+    from clasificacion_langchain.channels import whatsapp_owner, whatsapp_connections
+
+    sent: list[Any] = []
+
+    class Client:
+        def upload_media(self, phone, data, mime, filename=""):
+            sent.append(("upload", mime, filename, data[:2]))
+            return "media-1"
+
+        def send_image(self, phone, to, media_id, caption=""):
+            sent.append(("image", to, media_id))
+            return "wamid"
+
+    row = {"company_id": "jarvis-personal", "phone_number_id": "pn"}
+    fake = SimpleNamespace(store=SimpleNamespace(by_agent=lambda agent_id: row), client=lambda r: Client())
+    local = SimpleNamespace(take_screenshot_image=lambda agent, job_id: (b"\xff\xd8abc", "image/jpeg") if job_id == "job1" else None)
+    answer = SimpleNamespace(tool_calls=[{"name": "captura_de_pantalla", "status": "ok", "execution_id": "job1"},
+                                         {"name": "captura_de_pantalla", "status": "error", "execution_id": "job2"}])
+    original = whatsapp_connections.get_service
+    whatsapp_connections.get_service = lambda: fake
+    try:
+        count = whatsapp_owner.deliver_screenshots(SimpleNamespace(local_tool_service=local), Agent(), "569", answer)
+    finally:
+        whatsapp_connections.get_service = original
+    assert count == 1
+    assert sent == [("upload", "image/jpeg", "captura.jpg", b"\xff\xd8"), ("image", "569", "media-1")]

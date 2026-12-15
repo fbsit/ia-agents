@@ -50,6 +50,7 @@ def handle_owner_message(runtime: Any, agent: Any, incoming: Any, row: dict[str,
         external_user_id=incoming.from_number, channel=MOBILE_CHANNEL, origin="whatsapp_owner",
         subject=owner_subject(runtime, agent, incoming.from_number),
     )
+    deliver_screenshots(runtime, agent, str(incoming.from_number), answer)
     pending = getattr(answer, "pending_action", None)
     if isinstance(pending, dict) and pending.get("action_id"):
         return send_buttons(agent, str(incoming.from_number), answer.answer, pending_buttons(pending))
@@ -86,6 +87,35 @@ def send_voice_reply(runtime: Any, agent: Any, incoming: Any, text: str) -> bool
     if str(spoken.get("spoken_text") or "").endswith(TRUNCATED_SPEECH):
         _send_text(agent, incoming, text)  # lo que no cabia en el audio
     return True
+
+
+def deliver_screenshots(runtime: Any, agent: Any, to: str, answer: Any) -> int:
+    """Manda como imagen las capturas de pantalla que tomo este turno. La imagen va del PC al dueno sin pasar por el modelo,
+    y el motor la borra al tomarla (se entrega una sola vez)."""
+    from clasificacion_langchain.channels.whatsapp_connections import get_service
+    from clasificacion_langchain.local_tools.service import SCREENSHOT_TOOL_NAME
+
+    jobs = [str(call.get("execution_id")) for call in (getattr(answer, "tool_calls", None) or [])
+            if isinstance(call, dict) and call.get("name") == SCREENSHOT_TOOL_NAME and call.get("status") == "ok" and call.get("execution_id")]
+    local = getattr(runtime, "local_tool_service", None)
+    service = get_service()
+    row = service.store.by_agent(agent.agent_id) if service is not None else None
+    if not jobs or local is None or row is None or row["company_id"] != agent.company_id:
+        return 0
+    sent = 0
+    for job_id in jobs:
+        image = local.take_screenshot_image(agent, job_id)
+        if image is None:
+            continue
+        try:
+            client = service.client(row)
+            media_id = client.upload_media(row["phone_number_id"], image[0], image[1], filename="captura.jpg")
+            client.send_image(row["phone_number_id"], to, media_id, caption="Captura de tu pantalla")
+            sent += 1
+        except Exception as exc:  # noqa: BLE001 - el texto de la respuesta igual llega
+            logger.warning("whatsapp_owner_screenshot_failed agent_id=%s detail=%s", agent.agent_id, exc)
+    logger.info("whatsapp_owner_screenshot_sent agent_id=%s count=%s", agent.agent_id, sent)
+    return sent
 
 
 def owner_subject(runtime: Any, agent: Any, number: str) -> Any:
@@ -127,6 +157,7 @@ def decide_button(runtime: Any, agent: Any, incoming: Any) -> str:
         if kind in {"cfm", "cnl"}:
             answer = runtime.agent_service.resolve_action_turn(agent=agent, action_id=ref, session_id=incoming.session_id,
                                                                 decision="confirm" if kind == "cfm" else "cancel", channel=MOBILE_CHANNEL)
+            deliver_screenshots(runtime, agent, str(incoming.from_number), answer)
             return answer.answer
         if kind in {"apr", "rej"}:
             result = runtime.routine_service.decide(agent, ref, "approve" if kind == "apr" else "reject", decided_by=decided_by)

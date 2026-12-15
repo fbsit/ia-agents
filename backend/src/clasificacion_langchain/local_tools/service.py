@@ -9,6 +9,8 @@ Herramientas locales del PC del dueno (etapa 3 de autonomia): manos tipadas, sin
 - El resultado vuelve como contenido externo: el ToolAgent lo marca como datos y busca inyecciones.
 - Solo en canales del dueno (voice/internal/mobile) y en rutinas (schedule): nunca en whatsapp, widget, api ni mcp. Correo y
   agenda en el Chrome del PC: en vivo, o en una rutina autorizada por el dueno (routine_browser_read).
+- captura_de_pantalla: solo el dueno por WhatsApp (mobile), con confirmacion; el modelo no ve la imagen y el motor la
+  borra apenas el canal la entrega.
 """
 
 from __future__ import annotations
@@ -35,7 +37,14 @@ TOOL_YOUTUBE = "local.youtube_play"
 TOOL_BROWSER = "local.browser_task"
 TOOL_MAIL = "local.mail_read"  # atajo de usar_navegador para el correo: un modelo chico lo reconoce mejor
 TOOL_CALENDAR = "local.calendar_read"  # igual que el correo, pero en el calendario del sitio
-TOOLS = {TOOL_WEB_SEARCH, TOOL_WEB_PAGE, TOOL_LIST_FILES, TOOL_READ_FILE, TOOL_YOUTUBE, TOOL_BROWSER, TOOL_MAIL, TOOL_CALENDAR}
+# Captura de pantalla del PC: solo para el dueno por WhatsApp (canal mobile), con confirmacion. La imagen nunca pasa por
+# el modelo: el PC la sube, el canal la manda como imagen y el motor la borra.
+TOOL_SCREENSHOT = "local.screenshot"
+SCREENSHOT_CHANNELS = {"mobile"}
+SCREENSHOT_TOOL_NAME = "captura_de_pantalla"
+_MAX_SCREENSHOT_B64 = 1_400_000
+TOOLS = {TOOL_WEB_SEARCH, TOOL_WEB_PAGE, TOOL_LIST_FILES, TOOL_READ_FILE, TOOL_YOUTUBE, TOOL_BROWSER, TOOL_MAIL, TOOL_CALENDAR,
+         TOOL_SCREENSHOT}
 MAIL_ACCOUNTS = {"gmail": "mail.google.com", "outlook_trabajo": "outlook.office.com", "outlook_personal": "outlook.live.com"}
 CALENDAR_ACCOUNTS = {"google": "calendar.google.com", "outlook_trabajo": "outlook.office.com", "outlook_personal": "outlook.live.com"}
 # Claude Code con la extension de Chrome en el PC: tarda mas que una herramienta normal.
@@ -100,7 +109,8 @@ class LocalToolService:
                  "browser_sites": sorted({str(item).strip().lower() for item in (capabilities.get("browser_sites") or [])
                                           if _SITE.match(str(item).strip().lower())})[:10],
                  "browser_read_only": sorted({str(item).strip().lower() for item in (capabilities.get("browser_read_only") or [])
-                                              if _SITE.match(str(item).strip().lower())})[:10]}
+                                              if _SITE.match(str(item).strip().lower())})[:10],
+                 "screenshot": bool(capabilities.get("screenshot"))}
         self.store.heartbeat(agent.company_id, agent.agent_id, runner_id, str(label or runner_id)[:80], clean)
         return {"ok": True, "capabilities": clean}
 
@@ -118,7 +128,7 @@ class LocalToolService:
     def capabilities(self, agent: Any) -> dict[str, Any]:
         now = self.clock()
         merged = {"web": False, "browser": False, "folders": set(), "online": False, "claude_code": False, "youtube": False,
-                  "browser_sites": set(), "browser_read_only": set()}
+                  "browser_sites": set(), "browser_read_only": set(), "screenshot": False}
         for runner in self.store.runners(agent.company_id, agent.agent_id):
             if now - runner["last_seen"] > RUNNER_ONLINE_SECONDS:
                 continue
@@ -128,6 +138,7 @@ class LocalToolService:
             merged["browser"] = merged["browser"] or bool(caps.get("browser"))
             merged["claude_code"] = merged["claude_code"] or bool(caps.get("claude_code"))
             merged["youtube"] = merged["youtube"] or bool(caps.get("youtube"))
+            merged["screenshot"] = merged["screenshot"] or bool(caps.get("screenshot"))
             merged["browser_sites"] |= set(caps.get("browser_sites") or [])
             merged["browser_read_only"] |= set(caps.get("browser_read_only") or [])
             merged["folders"] |= set(caps.get("folders") or [])
@@ -214,6 +225,15 @@ class LocalToolService:
                            {"name": "pedido", "type": "string", "required": True,
                             "description": "Que revisar, por ejemplo 'reuniones de hoy' o 'que tengo el jueves'"}],
             })
+        if caps["screenshot"] and channel in SCREENSHOT_CHANNELS:
+            tools.append({
+                "name": SCREENSHOT_TOOL_NAME, "key": TOOL_SCREENSHOT, "label": "Captura de pantalla", "side_effect": "write",
+                "description": ("Toma una captura de la pantalla del PC del usuario y se la manda como imagen a este WhatsApp. Usala "
+                                "cuando pida un pantallazo, una captura o ver que hay en la pantalla de su PC. Tu no ves la imagen: "
+                                "solo se la entregas. Pide confirmacion antes de tomarla."),
+                "params": [{"name": "motivo", "type": "string", "required": False,
+                            "description": "Para que la quiere, en pocas palabras (opcional)"}],
+            })
         if caps["browser_sites"] and channel in LIVE_OWNER_CHANNELS:
             tools.append({
                 "name": "usar_navegador", "key": TOOL_BROWSER, "label": "Usar el navegador", "side_effect": "read",
@@ -244,6 +264,8 @@ class LocalToolService:
         while self.clock() < deadline:
             job = self.store.get(job_id)
             if job and job["status"] == "done":
+                if key == TOOL_SCREENSHOT:
+                    return self._screenshot_output(agent, job_id, job["result"])
                 return {"ok": True, "execution_id": job_id, "output": job["result"]}
             if job and job["status"] in {"failed", "expired"}:
                 return {"ok": False, "error": job.get("error") or "El PC no pudo completar la herramienta"}
@@ -252,8 +274,42 @@ class LocalToolService:
         logger.warning("local_tool_timeout agent_id=%s tool=%s", agent.agent_id, key)
         return {"ok": False, "error": "El PC no respondio a tiempo"}
 
+    def _screenshot_output(self, agent: Any, job_id: str, result: Any) -> dict[str, Any]:
+        """Lo que ve el modelo: que la captura esta lista, nunca la imagen."""
+        image = result.get("imagen_b64") if isinstance(result, dict) else None
+        if not isinstance(image, str) or not image or len(image) > _MAX_SCREENSHOT_B64:
+            self.store.scrub(agent.company_id, agent.agent_id, job_id, {"captura": "invalida"})
+            return {"ok": False, "error": "El PC no devolvio una captura valida"}
+        return {"ok": True, "execution_id": job_id,
+                "output": {"ok": True, "captura": "lista", "resumen": "Captura tomada. Se envia como imagen aparte en este chat."}}
+
+    def take_screenshot_image(self, agent: Any, job_id: str) -> tuple[bytes, str] | None:
+        """La imagen de una captura (una sola vez): la devuelve y la borra del motor."""
+        import base64
+
+        job = self.store.get(job_id)
+        if (job is None or job.get("company_id") != agent.company_id or job.get("agent_id") != agent.agent_id
+                or job.get("tool") != TOOL_SCREENSHOT or job.get("status") != "done"):
+            return None
+        result = job.get("result") if isinstance(job.get("result"), dict) else {}
+        image = result.get("imagen_b64")
+        self.store.scrub(agent.company_id, agent.agent_id, job_id, {"captura": "entregada"})
+        if not isinstance(image, str) or not image:
+            return None
+        try:
+            data = base64.b64decode(image, validate=True)
+        except ValueError:
+            return None
+        if not data.startswith(b"\xff\xd8"):  # solo JPEG, como lo arma el PC
+            return None
+        return data, "image/jpeg"
+
     def _validate(self, agent: Any, key: str, args: dict[str, Any]) -> dict[str, Any]:
         caps = self.capabilities(agent)
+        if key == TOOL_SCREENSHOT:
+            if not caps["screenshot"]:
+                raise LocalToolError("La captura de pantalla no esta activada en el PC")
+            return {}
         if key == TOOL_WEB_SEARCH:
             query = re.sub(r"\s+", " ", str(args.get("consulta") or "")).strip()
             if len(query) < 2:

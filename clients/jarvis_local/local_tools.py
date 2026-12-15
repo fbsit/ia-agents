@@ -53,7 +53,7 @@ class LocalToolRefused(ValueError):
 def load_config(path: Path = CONFIG_PATH) -> dict[str, Any]:
     if not path.exists():
         return {"carpetas": {}, "web": True, "navegador": True, "youtube": True, "sitios_navegador": list(DEFAULT_BROWSER_SITES),
-                "sitios_solo_lectura": []}
+                "sitios_solo_lectura": [], "captura_pantalla": False}
     data = json.loads(path.read_text(encoding="utf-8"))
     folders = {str(alias).strip().lower(): str(root) for alias, root in (data.get("carpetas") or {}).items()
                if str(alias).strip() and Path(str(root)).is_dir()}
@@ -64,7 +64,9 @@ def load_config(path: Path = CONFIG_PATH) -> dict[str, Any]:
     sites = list(clean)[:10]
     return {"carpetas": folders, "web": bool(data.get("web", True)), "navegador": bool(data.get("navegador", True)),
             "youtube": bool(data.get("youtube", True)), "sitios_navegador": sites,
-            "sitios_solo_lectura": [site for site in sites if clean[site] != "interactuar"]}
+            "sitios_solo_lectura": [site for site in sites if clean[site] != "interactuar"],
+            # Captura de pantalla para el dueno por WhatsApp: apagada salvo que el PC la active.
+            "captura_pantalla": bool(data.get("captura_pantalla", False))}
 
 
 def browser_available() -> bool:
@@ -79,7 +81,46 @@ def capabilities(config: dict[str, Any]) -> dict[str, Any]:
     return {"web": config["web"], "browser": config["web"] and config["navegador"] and browser_available(),
             "folders": sorted(config["carpetas"]), "youtube": bool(config.get("youtube", True)) and config["web"],
             "browser_sites": config.get("sitios_navegador", []) if config["web"] and browser_agent_available() else [],
-            "browser_read_only": config.get("sitios_solo_lectura", []) if config["web"] and browser_agent_available() else []}
+            "browser_read_only": config.get("sitios_solo_lectura", []) if config["web"] and browser_agent_available() else [],
+            "screenshot": bool(config.get("captura_pantalla")) and screenshot_available()}
+
+
+# ------------------------------------------------------------------ captura de pantalla
+SCREENSHOT_MAX_SIDE = 1920
+SCREENSHOT_MAX_BYTES = 900_000
+
+
+def screenshot_available() -> bool:
+    try:
+        from PIL import ImageGrab  # noqa: F401
+    except Exception:  # noqa: BLE001
+        return False
+    return True
+
+
+def take_screenshot(grab: Any = None) -> dict[str, Any]:
+    """Captura todas las pantallas en un JPEG chico (base64). No se guarda en disco: va directo al motor y de ahi al
+    WhatsApp del dueno."""
+    import base64
+    import io
+
+    from PIL import ImageGrab
+
+    image = (grab or (lambda: ImageGrab.grab(all_screens=True)))().convert("RGB")
+    image.thumbnail((SCREENSHOT_MAX_SIDE, SCREENSHOT_MAX_SIDE))
+    data = b""
+    for quality in (75, 60, 45, 30):
+        buffer = io.BytesIO()
+        image.save(buffer, format="JPEG", quality=quality, optimize=True)
+        data = buffer.getvalue()
+        if len(data) <= SCREENSHOT_MAX_BYTES:
+            break
+    if len(data) > SCREENSHOT_MAX_BYTES:
+        image.thumbnail((1280, 1280))
+        buffer = io.BytesIO()
+        image.save(buffer, format="JPEG", quality=45, optimize=True)
+        data = buffer.getvalue()
+    return {"imagen_b64": base64.b64encode(data).decode("ascii"), "mime": "image/jpeg", "ancho": image.width, "alto": image.height}
 
 
 # ------------------------------------------------------------------ archivos
@@ -560,6 +601,10 @@ def execute(config: dict[str, Any], tool: str, args: dict[str, Any]) -> dict[str
             raise LocalToolRefused("El navegador de Jarvis no esta disponible en este PC")
         view = "agenda" if str(args.get("vista") or "") == "agenda" else None
         return browser_task(config, str(args.get("instruccion") or ""), str(args.get("sitio") or ""), view=view)
+    if tool == "local.screenshot":
+        if not config.get("captura_pantalla") or not screenshot_available():
+            raise LocalToolRefused("La captura de pantalla esta desactivada en este PC")
+        return take_screenshot()
     if tool in {"local.list_files", "local.read_file"}:
         root = config["carpetas"].get(str(args.get("carpeta") or "").lower())
         if not root:

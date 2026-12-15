@@ -66,6 +66,8 @@ CAPABILITIES: list[Capability] = [
      "conectar Google Calendar en Consola -> Conectores (el navegador del PC no escribe)"),
     ("web", "Buscar o leer en internet", lambda t: _key(t) in {"local.web_search", "local.web_page"}, ""),
     ("navegador", "Hacer algo en un sitio con la sesion del dueno", lambda t: _key(t) == "local.browser_task", ""),
+    ("pantalla", "Captura de la pantalla del PC (llega como imagen al WhatsApp del dueno)", lambda t: _key(t) == "local.screenshot",
+     "pedirla por WhatsApp desde el numero del dueno, con la captura activada en el PC (captura_pantalla en ~/.jarvis/local-tools.json)"),
     ("archivos", "Archivos del PC", lambda t: _key(t) in {"local.list_files", "local.read_file"}, ""),
     ("drive", "Archivos de Google Drive", lambda t: _key(t).startswith("google.drive."), ""),
     ("planillas", "Planillas", lambda t: _key(t).startswith("google.sheets."), ""),

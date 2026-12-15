@@ -287,6 +287,15 @@ class GraphClient:
         messages = result.get("messages") or []
         return str(messages[0].get("id") or "") if messages and isinstance(messages[0], dict) else ""
 
+    def send_image(self, phone_number_id: str, to: str, media_id: str, caption: str = "") -> str:
+        image: dict[str, Any] = {"id": media_id}
+        if caption:
+            image["caption"] = caption[:1000]
+        result = self._request("POST", f"{phone_number_id}/messages", json={"messaging_product": "whatsapp", "to": to, "type": "image",
+                                                                            "image": image})
+        messages = result.get("messages") or []
+        return str(messages[0].get("id") or "") if messages and isinstance(messages[0], dict) else ""
+
     def send_text(self, phone_number_id: str, to: str, text: str) -> str:
         payload = {"messaging_product": "whatsapp", "to": to, "type": "text", "text": {"preview_url": False, "body": text}}
         result = self._request("POST", f"{phone_number_id}/messages", json=payload)

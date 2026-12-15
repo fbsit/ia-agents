@@ -122,6 +122,12 @@ class LocalToolStore:
             conn.execute("UPDATE local_tool_jobs SET status = 'expired', error = ?, finished_at = ? WHERE job_id = ? "
                          "AND status IN ('queued', 'running')", (reason, self.clock(), job_id))
 
+    def scrub(self, company_id: str, agent_id: str, job_id: str, note: dict[str, Any]) -> None:
+        """Reemplaza el resultado (una captura de pantalla) por una nota: la imagen no queda guardada en el motor."""
+        with self._lock, self._connect() as conn:
+            conn.execute("UPDATE local_tool_jobs SET result_json = ? WHERE job_id = ? AND company_id = ? AND agent_id = ?",
+                         (json.dumps(note, ensure_ascii=False), job_id, company_id, agent_id))
+
     def delete_agent(self, agent_id: str) -> None:
         with self._lock, self._connect() as conn:
             for table in ("local_tool_runners", "local_tool_jobs"):
