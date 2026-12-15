@@ -1172,8 +1172,8 @@ class ToolAgent:
 
 # Pedidos obvios -> herramienta (solo si esta disponible). Nunca para escribir o enviar: esos los decide el modelo y confirma el dueno.
 _INTENT_TOOLS: list[tuple[re.Pattern[str], str]] = [
-    (re.compile(r"\b(correos?|mails?|e-?mails?|bandeja|outlook|gmail|inbox)\b", re.I), "revisar_correo"),
     (re.compile(r"\b(agenda|calendario|reuni[oó]n(es)?)\b", re.I), "revisar_agenda"),
+    (re.compile(r"\b(correos?|mails?|e-?mails?|bandeja|outlook|gmail|inbox)\b", re.I), "revisar_correo"),
     (re.compile(r"\b(pon|pone|ponme|ponle|reproduce|reproduceme|toca|tocame)\b.*\b(youtube|canci[oó]n|m[uú]sica|tema|video|cumbia|"
                 r"reggaet[oó]n|guaracha|salsa|bachata|rock|pop)\b", re.I), "poner_en_youtube"),
 ]
@@ -1183,10 +1183,22 @@ _LATER_INTENT = re.compile(r"\b(rutinas?|todos los d[ií]as|cada (d[ií]a|ma[ñn
 _WRITE_INTENT = re.compile(r"\b(env[ií]a|envi[aá]le|manda|m[aá]ndale|escribe|escr[ií]bele|redacta|responde|resp[oó]ndele|reenv[ií]a|borra|elimina)\b", re.I)
 
 
+# Pedir algo que se repite o para despues ("todos los dias a las 9 revisame la agenda", "recuerdame...") es una rutina, no
+# un evento de calendario: se fuerza programar_rutina, que igual pide confirmacion antes de guardarse.
+_ROUTINE_INTENT = re.compile(r"\b((arm|cre|program|configur|hac|agreg|dej)[a-z]*\b.{0,40}\brutinas?|todos los d[ií]as|"
+                             r"cada (d[ií]a|ma[ñn]ana|tarde|noche|lunes|martes|mi[eé]rcoles|jueves|viernes|semana|\d+ ?(h|horas?|min))|"
+                             r"recu[eé]rd[a-z]*me|av[ií]s[a-z]*me)\b", re.I)
+_TASK_INTENT = re.compile(r"\b(encarg[a-z]*|tareas?|investig[a-z]*)\b", re.I)
+
+
 def intent_tool(messages: list[dict[str, Any]], by_name: dict[str, Any]) -> str | None:
     last = next((item for item in reversed(messages) if item.get("role") == "user"), None)
     text = str((last or {}).get("content") or "") if isinstance((last or {}).get("content"), str) else ""
-    if not text or _WRITE_INTENT.search(text) or _LATER_INTENT.search(text):
+    if not text:
+        return None
+    if "programar_rutina" in by_name and _ROUTINE_INTENT.search(text) and not _TASK_INTENT.search(text):
+        return "programar_rutina"
+    if _WRITE_INTENT.search(text) or _LATER_INTENT.search(text):
         return None
     for pattern, name in _INTENT_TOOLS:
         if name in by_name and pattern.search(text):

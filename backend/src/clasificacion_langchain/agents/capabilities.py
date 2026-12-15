@@ -60,7 +60,7 @@ CAPABILITIES: list[Capability] = [
      "conectar Gmail en Consola -> Conectores, o dejar el correo como sitio de lectura del navegador del PC"),
     ("agenda", "Ver agenda / calendario", lambda t: _key(t).startswith(("google.calendar.list", "google.calendar.find", "local.calendar_read")),
      "conectar Google Calendar en Consola -> Conectores, o dejar el calendario como sitio de lectura del navegador del PC"),
-    ("agenda_escribir", "Crear o mover eventos", lambda t: _key(t).startswith(("google.calendar.create", "google.calendar.update")),
+    ("agenda_escribir", "Crear o mover un evento puntual en el calendario (algo que se repite o un aviso es una rutina, no un evento)", lambda t: _key(t).startswith(("google.calendar.create", "google.calendar.update")),
      "conectar Google Calendar en Consola -> Conectores (el navegador del PC no escribe)"),
     ("web", "Buscar o leer en internet", lambda t: _key(t) in {"local.web_search", "local.web_page"}, ""),
     ("navegador", "Hacer algo en un sitio con la sesion del dueno", lambda t: _key(t) == "local.browser_task", ""),
@@ -68,7 +68,7 @@ CAPABILITIES: list[Capability] = [
     ("drive", "Archivos de Google Drive", lambda t: _key(t).startswith("google.drive."), ""),
     ("planillas", "Planillas", lambda t: _key(t).startswith("google.sheets."), ""),
     ("musica", "Poner musica o videos", lambda t: _key(t) == "local.youtube_play", ""),
-    ("rutinas", "Programar avisos y rutinas", lambda t: str(getattr(t, "kind", "")) == "routines", ""),
+    ("rutinas", "Programar avisos, recordatorios y rutinas que se repiten (ej. todos los dias a las 9 revisar la agenda o el correo y avisar)", lambda t: str(getattr(t, "kind", "")) == "routines", ""),
     ("tareas", "Encargos largos de varios pasos (investigar, comparar)", lambda t: str(getattr(t, "kind", "")) == "tasks", ""),
     ("codigo", "Cambios de codigo en el PC", lambda t: str(getattr(t, "kind", "")) == "coding", ""),
     ("memoria", "Recordar datos del dueno", lambda t: str(getattr(t, "kind", "")) == "memory", ""),
@@ -110,8 +110,10 @@ REROUTE_NOTE = (
     "\nRevision antes de responder: tu borrador dice que no puedes o que no tienes acceso. Revisa el mapa de capacidades y "
     "tus herramientas. Si una herramienta cubre directo lo pedido, usala ahora. Si solo hay un camino alternativo, no lo "
     "ejecutes: responde en una o dos frases cual es y termina preguntando si lo usas (por ejemplo: 'Tu agenda no esta "
-    "conectada directo, pero puedo leer tu calendario de Outlook en tu Chrome. ¿Lo hago?'). Si de verdad no hay ninguna "
-    "via, responde lo mismo que ibas a responder y di que falta conectar.\n"
+    "conectada directo, pero puedo leer tu calendario de Outlook en tu Chrome. ¿Lo hago?'). Lo que se repite o es para "
+    "despues (todos los dias, recuerdame) no es un evento: usa programar_rutina. Ofrecer instrucciones para que el dueno "
+    "lo haga solo no es otra via. Si de verdad no hay ninguna via, responde lo mismo que ibas a responder y di que falta "
+    "conectar.\n"
 )
 
 _GAVE_UP = re.compile(
@@ -133,4 +135,15 @@ PROPOSED_ROUTE = "otra_via"
 def proposes_route(text: str) -> bool:
     """La segunda pasada termino ofreciendo otra via ("... puedo leerlo en tu Chrome. ¿Lo hago?")."""
     text = (text or "").strip()
-    return text.endswith("?") and bool(re.search(r"\b(puedo|podr[ií]a|te sirve|quieres que)\b", text, re.IGNORECASE))
+    if not text.endswith("?") or not re.search(r"\b(puedo|podr[ií]a|te sirve|quieres que)\b", text, re.IGNORECASE):
+        return False
+    # Solo es otra via si nombra una (Chrome, una rutina, una tarea...); "puedo guiarte para que lo hagas tu" no lleva botones.
+    if _GUIDE_ONLY.search(text):
+        return False
+    return bool(_NAMED_ROUTE.search(text))
+
+
+_NAMED_ROUTE = re.compile(r"\b(chrome|navegador|pc|computador|rutinas?|tareas?|encargo|outlook|gmail|google calendar|youtube|"
+                          r"internet|web|biblioteca|archivos?|carpeta)\b", re.IGNORECASE)
+_GUIDE_ONLY = re.compile(r"\b(guiarte|explicarte c[oó]mo|darte (las )?instrucciones|instrucciones para que|hacerlo t[uú] mism[oa])\b",
+                         re.IGNORECASE)

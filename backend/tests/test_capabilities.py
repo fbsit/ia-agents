@@ -67,6 +67,9 @@ def test_gave_up_and_proposal_detection() -> None:
     assert not capabilities.gave_up("Tienes 3 reuniones hoy.")
     assert capabilities.proposes_route("Tu agenda no está conectada, pero puedo leerla en tu Chrome. ¿Lo hago?")
     assert not capabilities.proposes_route("No tengo acceso. Lo siento.")
+    assert not capabilities.proposes_route("No tengo acceso directo a tu agenda. Sin embargo, puedo guiarte sobre cómo hacerlo tú "
+                                           "mismo. Si quieres, puedo darte instrucciones para configurar un recordatorio. ¿Te gustaría eso?")
+    assert capabilities.proposes_route("No hay conector de calendario, pero puedo armarte una rutina que lo revise en tu Chrome. ¿La creo?")
 
 
 @dataclass
@@ -112,13 +115,22 @@ def test_second_pass_runs_once_and_keeps_an_honest_refusal() -> None:
 
 
 def test_agenda_is_forced_but_scheduling_a_routine_is_not_reading_now() -> None:
-    tools = {name: object() for name in ("revisar_correo", "revisar_agenda", "programar_rutina")}
+    tools = {name: object() for name in ("revisar_correo", "revisar_agenda")}
     user = lambda text: [{"role": "user", "content": text}]  # noqa: E731
     assert intent_tool(user("que tengo hoy en mi agenda?"), tools) == "revisar_agenda"
-    assert intent_tool(user("revisa mi calendario de outlook"), tools) == "revisar_correo"  # outlook = correo primero
+    assert intent_tool(user("revisa mi calendario de outlook"), tools) == "revisar_agenda"
+    assert intent_tool(user("revisa mi correo de outlook"), tools) == "revisar_correo"
+    # Lo que se repite o es para despues: sin programar_rutina no se fuerza nada; con ella, se fuerza (pide confirmacion).
     assert intent_tool(user("ármame una rutina que todos los días revise mi correo"), tools) is None
     assert intent_tool(user("cada mañana resume mi agenda"), tools) is None
     assert intent_tool(user("recuérdame revisar el correo"), tools) is None
+    with_routines = {**tools, "programar_rutina": object()}
+    assert intent_tool(user("todos los días a las 9 revísame la agenda y avísame qué tengo"), with_routines) == "programar_rutina"
+    assert intent_tool(user("créame una rutina para revisar mi correo cada mañana"), with_routines) == "programar_rutina"
+    assert intent_tool(user("recuérdame mañana llamar al banco"), with_routines) == "programar_rutina"
+    assert intent_tool(user("encárgate de investigar proveedores todos los días"), with_routines) is None
+    assert intent_tool(user("¿qué rutinas tengo?"), with_routines) is None
+    assert intent_tool(user("qué tengo hoy en mi agenda"), with_routines) == "revisar_agenda"
 
 
 # ------------------------------------------------------------------ agenda en el Chrome del PC
