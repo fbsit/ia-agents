@@ -161,10 +161,11 @@ Cada elemento: {"type": uno de perfil|preferencia|relacion|evento|pendiente|deci
 Reglas: ignora saludos, cortesia y preguntas sin datos personales; si el usuario dice "recuerda que", "es importante" o "recuerdamelo"
 la importancia es >= 4; las fechas futuras se resuelven a fecha ABSOLUTA usando la fecha actual indicada; un gusto va como preferencia
 bajo el topico del gusto (ej. "gustos/anime"); si el usuario dice que algo ya no es asi, genera el hecho nuevo (ej. "Al usuario ya no le
-gusta el anime." con sentiment negativo); nunca guardes contrasenas, tokens, numeros de tarjeta ni datos de salud, religion, politica u
-orientacion sexual (marca sensitive_category). Si un mensaje mezcla un dato sensible con otros, separa: el dato sensible va
-en su propio elemento marcado y los demas hechos se devuelven igual, redactados sin el dato sensible (ej. de "Juan es un amigo gay"
-sale "Juan es amigo del usuario." como relacion y aparte el dato marcado). Si el usuario dice su nombre o quien es, guardalo como
+gusta el anime." con sentiment negativo); nunca devuelvas contrasenas, tokens ni numeros de tarjeta. Los datos de salud, religion,
+politica, orientacion sexual o documentos de identidad SI se devuelven, cada uno en su propio elemento con sensitive_category marcada:
+el sistema decide si se guardan segun lo que el dueno habilito. Si un mensaje mezcla un dato sensible con otros, separa: los demas
+hechos van redactados sin el dato sensible (ej. de "Juan es un amigo gay" salen "Juan es amigo del usuario." como relacion y, aparte,
+"Juan, amigo del usuario, es gay." con sensitive_category orientacion_sexual). Si el usuario dice su nombre o quien es, guardalo como
 perfil (ej. "El usuario se llama Felipe Benitez."). Las personas que menciona (familia, amigos, colegas) van como relacion con su
 nombre completo. Si no hay nada util devuelve {"memories": []}."""
 
