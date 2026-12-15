@@ -23,6 +23,7 @@ import fnmatch
 import ipaddress
 import json
 import os
+import re
 import socket
 import unicodedata
 from pathlib import Path
@@ -51,11 +52,12 @@ class LocalToolRefused(ValueError):
 # ------------------------------------------------------------------ configuracion
 def load_config(path: Path = CONFIG_PATH) -> dict[str, Any]:
     if not path.exists():
-        return {"carpetas": {}, "web": True, "navegador": True}
+        return {"carpetas": {}, "web": True, "navegador": True, "youtube": True}
     data = json.loads(path.read_text(encoding="utf-8"))
     folders = {str(alias).strip().lower(): str(root) for alias, root in (data.get("carpetas") or {}).items()
                if str(alias).strip() and Path(str(root)).is_dir()}
-    return {"carpetas": folders, "web": bool(data.get("web", True)), "navegador": bool(data.get("navegador", True))}
+    return {"carpetas": folders, "web": bool(data.get("web", True)), "navegador": bool(data.get("navegador", True)),
+            "youtube": bool(data.get("youtube", True))}
 
 
 def browser_available() -> bool:
@@ -68,7 +70,7 @@ def browser_available() -> bool:
 
 def capabilities(config: dict[str, Any]) -> dict[str, Any]:
     return {"web": config["web"], "browser": config["web"] and config["navegador"] and browser_available(),
-            "folders": sorted(config["carpetas"])}
+            "folders": sorted(config["carpetas"]), "youtube": bool(config.get("youtube", True)) and config["web"]}
 
 
 # ------------------------------------------------------------------ archivos
@@ -277,6 +279,37 @@ def web_search(query: str, count: int = 5) -> dict[str, Any]:
                                                for item in results or []]}
 
 
+# ------------------------------------------------------------------ youtube
+_VIDEO_ID = re.compile(r'"videoId":"([A-Za-z0-9_-]{11})"')
+
+
+def play_youtube(query: str, opener: Any = None, fetch: Any = None) -> dict[str, Any]:
+    """Busca en YouTube y abre el primer video en el navegador del usuario. Solo arma direcciones de youtube.com:
+    lo que llega es texto de busqueda, nunca una URL."""
+    from urllib.parse import quote_plus
+
+    text = re.sub(r"\s+", " ", query or "").strip()[:150]
+    if len(text) < 2:
+        raise LocalToolRefused("Indica que poner")
+    search_url = "https://www.youtube.com/results?search_query=" + quote_plus(text)
+    if fetch is None:
+        import requests
+
+        def fetch(url: str) -> str:
+            response = requests.get(url, timeout=15, headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "es-CL,es;q=0.9"})
+            response.raise_for_status()
+            return response.text
+    match = _VIDEO_ID.search(fetch(search_url))
+    url = f"https://www.youtube.com/watch?v={match.group(1)}" if match else search_url
+    if opener is None:
+        import webbrowser
+
+        opener = webbrowser.open
+    opener(url)
+    return {"busqueda": text, "abierto": url, "nota": "Se abrio el primer resultado en el navegador del PC." if match
+            else "No encontre un video exacto; abri la busqueda de YouTube en el PC."}
+
+
 # ------------------------------------------------------------------ despacho
 def execute(config: dict[str, Any], tool: str, args: dict[str, Any]) -> dict[str, Any]:
     if tool in {"local.web_search", "local.web_page"} and not config["web"]:
@@ -285,6 +318,10 @@ def execute(config: dict[str, Any], tool: str, args: dict[str, Any]) -> dict[str
         return web_search(str(args.get("consulta") or ""), int(args.get("cantidad") or 5))
     if tool == "local.web_page":
         return fetch_page(str(args.get("url") or ""), bool(args.get("navegador")))
+    if tool == "local.youtube_play":
+        if not config.get("youtube", True) or not config["web"]:
+            raise LocalToolRefused("YouTube esta desactivado en este PC")
+        return play_youtube(str(args.get("busqueda") or ""))
     if tool in {"local.list_files", "local.read_file"}:
         root = config["carpetas"].get(str(args.get("carpeta") or "").lower())
         if not root:

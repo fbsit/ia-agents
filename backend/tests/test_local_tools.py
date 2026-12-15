@@ -186,7 +186,7 @@ def test_dispatch_respects_config(folder: Path) -> None:
         pc.execute(config, "local.web_search", {"consulta": "hola"})
     with pytest.raises(pc.LocalToolRefused, match="Carpeta"):
         pc.execute(config, "local.read_file", {"carpeta": "sistema", "ruta": "a.txt"})
-    assert pc.capabilities(config) == {"web": False, "browser": False, "folders": ["documentos"]}
+    assert pc.capabilities(config) == {"web": False, "browser": False, "folders": ["documentos"], "youtube": False}
 
 
 def test_a_wrong_name_gets_the_similar_real_names(tmp_path: Path) -> None:
@@ -204,3 +204,33 @@ def test_a_wrong_name_gets_the_similar_real_names(tmp_path: Path) -> None:
     with pytest.raises(pc.LocalToolRefused) as none_error:
         pc.list_files(str(root), "proyecto inexistente")
     assert "Lista la carpeta de arriba" in str(none_error.value) and ".env" not in str(none_error.value)
+
+
+def test_youtube_only_live_owner_channels_and_only_search_text() -> None:
+    svc, agent = service(), Agent()
+    svc.heartbeat(agent, "pc", "PC", {"web": True, "folders": [], "youtube": True})
+    names = lambda channel: {item["name"] for item in svc.tool_defs(agent, channel)}  # noqa: E731
+    for channel in ("voice", "mobile", "internal"):
+        assert "poner_en_youtube" in names(channel)
+    for channel in ("schedule", "schedule_propose", "task", "task_read", "whatsapp", "mcp"):
+        assert "poner_en_youtube" not in names(channel)  # nunca suena sola ni la pide un cliente
+    for bad in ("https://evil.example/x", "www.sitio.cl", "mira esto en algo.com", " "):
+        assert svc.execute_tool(agent, "local.youtube_play", {"busqueda": bad}, "s1")["ok"] is False
+    assert svc.store.claim(agent.company_id, agent.agent_id, "pc", 0) is None
+
+
+def test_pc_opens_only_youtube_addresses() -> None:
+    opened: list[str] = []
+    fetched: list[str] = []
+
+    def fetch(url: str) -> str:
+        fetched.append(url)
+        return 'xx "videoId":"dQw4w9WgXcQ" yy'
+
+    result = pc.play_youtube("guaracha  sabrosa", opener=opened.append, fetch=fetch)
+    assert fetched == ["https://www.youtube.com/results?search_query=guaracha+sabrosa"]
+    assert opened == ["https://www.youtube.com/watch?v=dQw4w9WgXcQ"] and result["abierto"] == opened[0]
+    pc.play_youtube("algo raro", opener=opened.append, fetch=lambda url: "sin resultados")
+    assert opened[-1].startswith("https://www.youtube.com/results?search_query=")
+    assert pc.capabilities({"carpetas": {}, "web": True, "navegador": False, "youtube": True})["youtube"] is True
+    assert pc.capabilities({"carpetas": {}, "web": False, "navegador": False, "youtube": True})["youtube"] is False
