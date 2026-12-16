@@ -1,0 +1,12 @@
+/* Fase 25: identidad del proveedor de tienda en el editor de flujos de compra (color en --pv-color). */
+.fl-node.fl-node--provider {
+  box-shadow: inset 0 3px 0 var(--pv-color, #64748b);
+}
+
+.fl-node.fl-node--provider .fl-node-icon {
+  color: var(--pv-color, #64748b);
+}
+
+.fl-toolbar.fl-toolbar--provider {
+  border-top: 2px solid var(--pv-color, #64748b);
+}

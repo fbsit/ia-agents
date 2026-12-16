@@ -2,6 +2,7 @@ package com.clasificacion.platformapi.tenancy.service;
 
 import com.clasificacion.platformapi.auth.exception.InvalidCredentialsException;
 import com.clasificacion.platformapi.auth.service.JwtTokenService;
+import com.clasificacion.platformapi.security.OrgRole;
 import com.clasificacion.platformapi.tenancy.domain.Membership;
 import com.clasificacion.platformapi.tenancy.domain.Organization;
 import com.clasificacion.platformapi.tenancy.exception.TenancyException;
@@ -37,7 +38,8 @@ public class TenancyService {
         } catch (IllegalStateException exc) {
             throw new TenancyException(exc.getMessage());
         }
-        memberships.add(userId, org.orgId(), "owner");
+        // El creador de la org es su primer admin.
+        memberships.add(userId, org.orgId(), OrgRole.ADMIN.value());
         return org;
     }
 
@@ -46,7 +48,7 @@ public class TenancyService {
         List<Membership> userMemberships = memberships.listByUserId(userId);
         return userMemberships.stream()
             .map(membership -> organizations.findById(membership.orgId())
-                .map(org -> new OrganizationMembershipView(org.orgId(), org.name(), org.companyId(), membership.role()))
+                .map(org -> new OrganizationMembershipView(org.orgId(), org.name(), org.companyId(), OrgRole.normalize(membership.role())))
                 .orElse(null))
             .filter(item -> item != null)
             .toList();
@@ -54,7 +56,7 @@ public class TenancyService {
 
     public List<AuthMembershipView> listAuthMemberships(String userId) {
         return memberships.listByUserId(userId).stream()
-            .map(membership -> new AuthMembershipView(membership.orgId(), membership.role()))
+            .map(membership -> new AuthMembershipView(membership.orgId(), OrgRole.normalize(membership.role())))
             .toList();
     }
 

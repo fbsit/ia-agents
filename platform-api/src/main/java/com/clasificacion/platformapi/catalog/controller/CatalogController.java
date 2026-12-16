@@ -2,6 +2,7 @@ package com.clasificacion.platformapi.catalog.controller;
 
 import com.clasificacion.platformapi.catalog.dto.CreateFlowRequest;
 import com.clasificacion.platformapi.catalog.dto.CreateSkillRequest;
+import com.clasificacion.platformapi.catalog.dto.FlowDebugRequest;
 import com.clasificacion.platformapi.catalog.dto.FlowResponse;
 import com.clasificacion.platformapi.catalog.dto.PublishRequest;
 import com.clasificacion.platformapi.catalog.dto.PublishResponse;
@@ -106,14 +107,7 @@ public class CatalogController {
         @RequestHeader(value = "Authorization", required = false) String authorization
     ) {
         var execution = catalogService.executePublishedSkill(authorization, skillId, request);
-        return new RuntimeExecuteResponse(
-            execution.execution_id(),
-            execution.type(),
-            execution.id(),
-            execution.version(),
-            execution.status(),
-            execution.output()
-        );
+        return RuntimeExecuteResponse.from(execution);
     }
 
     @PostMapping("/flows")
@@ -180,7 +174,16 @@ public class CatalogController {
         @RequestHeader(value = "Authorization", required = false) String authorization
     ) {
         int version = catalogService.publishFlow(authorization, flowId, request.org_id(), request.company_id());
-        return new PublishResponse(flowId, "flow", version, "published");
+        var warnings = catalogService.syncFlowTriggers(authorization, flowId, request.org_id(), request.company_id(), version);
+        return new PublishResponse(flowId, "flow", version, "published", warnings);
+    }
+
+    @PostMapping("/flows/debug")
+    public RuntimeExecuteResponse debugFlow(
+        @Valid @RequestBody FlowDebugRequest request,
+        @RequestHeader(value = "Authorization", required = false) String authorization
+    ) {
+        return RuntimeExecuteResponse.from(catalogService.debugFlow(authorization, request));
     }
 
     @PostMapping("/flows/{flowId}/execute")
@@ -190,13 +193,29 @@ public class CatalogController {
         @RequestHeader(value = "Authorization", required = false) String authorization
     ) {
         var execution = catalogService.executePublishedFlow(authorization, flowId, request);
-        return new RuntimeExecuteResponse(
-            execution.execution_id(),
-            execution.type(),
-            execution.id(),
-            execution.version(),
-            execution.status(),
-            execution.output()
-        );
+        return RuntimeExecuteResponse.from(execution);
+    }
+
+    @GetMapping("/flows/{flowId}/executions")
+    public Object listFlowExecutions(
+        @PathVariable String flowId,
+        @RequestHeader(value = "Authorization", required = false) String authorization,
+        @RequestParam("org_id") String orgId,
+        @RequestParam("company_id") String companyId,
+        @RequestParam(value = "limit", required = false, defaultValue = "30") int limit,
+        @RequestParam(value = "before_ms", required = false) Long beforeMs
+    ) {
+        return catalogService.listFlowExecutions(authorization, flowId, orgId, companyId, limit, beforeMs);
+    }
+
+    @GetMapping("/flows/{flowId}/executions/{executionId}")
+    public Object getFlowExecution(
+        @PathVariable String flowId,
+        @PathVariable String executionId,
+        @RequestHeader(value = "Authorization", required = false) String authorization,
+        @RequestParam("org_id") String orgId,
+        @RequestParam("company_id") String companyId
+    ) {
+        return catalogService.getFlowExecution(authorization, flowId, executionId, orgId, companyId);
     }
 }

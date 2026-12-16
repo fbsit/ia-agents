@@ -1,0 +1,10 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--ds-font-body);
+  --font-mono: var(--ds-font-mono);
+}
+
+/* Los estilos de la consola viven en design-system.css (importado en layout.tsx). */

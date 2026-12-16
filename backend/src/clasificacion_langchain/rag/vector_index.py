@@ -9,6 +9,7 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
 from clasificacion_langchain.rag.schemas import ChunkedDocument, RetrievedChunk
+from .source_scope import source_allowed
 
 
 @dataclass
@@ -79,7 +80,7 @@ class TfidfVectorIndex:
             return []
 
         company_indices = [
-            idx for idx, chunk in enumerate(self.chunks) if chunk.company_id == company_id
+            idx for idx, chunk in enumerate(self.chunks) if chunk.company_id == company_id and source_allowed(chunk.source)
         ]
         if not company_indices:
             return []

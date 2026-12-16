@@ -51,3 +51,10 @@ class RAGAnswer:
     cart_action: dict[str, Any] | None = None
     cart_actions: list[dict[str, Any]] | None = None
     products: list[dict[str, Any]] | None = None
+    # Fase 18: herramientas del agente (accion pendiente de confirmacion y llamadas del turno).
+    pending_action: dict[str, Any] | None = None
+    tool_calls: list[dict[str, Any]] | None = None
+    # Fase 19: bloques tipados para tarjetas (correos, eventos, archivos, resultado de accion).
+    display_blocks: list[dict[str, Any]] | None = None
+    # Fase 21: memoria por persona usada en el turno (sin el bloque interno del prompt).
+    memory: dict[str, Any] | None = None

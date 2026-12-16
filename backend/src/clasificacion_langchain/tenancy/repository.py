@@ -22,7 +22,7 @@ class MembershipRecord:
 
 
 class OrganizationRepository(Protocol):
-    def create_organization(self, name: str, company_id: str) -> OrganizationRecord:
+    def create_organization(self, name: str, company_id: str, org_id: str | None = None) -> OrganizationRecord:
         ...
 
     def get_organization(self, org_id: str) -> OrganizationRecord | None:

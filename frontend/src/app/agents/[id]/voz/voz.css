@@ -1,0 +1,750 @@
+/* Fase 25: canal de voz del agente. Configuracion (izquierda) + prueba en vivo (derecha). */
+
+.vz-surface {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ds-gutter);
+  accent-color: var(--ds-cyan);
+  color-scheme: dark;
+}
+
+.vz-surface.vz-surface > * {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+/* ---------- hero ---------- */
+.vz-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px 32px;
+  padding: 20px 24px;
+  background:
+    radial-gradient(circle at 92% 0%, rgba(0, 240, 255, 0.1), transparent 45%),
+    var(--ds-surface-1);
+}
+
+.vz-hero-copy {
+  display: grid;
+  gap: 6px;
+  flex: 1 1 460px;
+}
+
+.vz-hero-copy h2 {
+  margin: 0;
+  font-family: var(--ds-font-headline);
+  font-size: 24px;
+  color: var(--ds-text);
+}
+
+.vz-hero-copy p:not(.ds-kicker) {
+  margin: 0;
+  max-width: 80ch;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--ds-text-muted);
+}
+
+.vz-hero-copy strong {
+  color: var(--ds-text-2);
+}
+
+.vz-hero-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(110px, auto));
+  margin: 0;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-md);
+  background: rgba(7, 11, 20, 0.45);
+}
+
+.vz-hero-stats div {
+  display: grid;
+  gap: 4px;
+  padding: 10px 16px;
+  border-left: 1px solid var(--ds-border);
+}
+
+.vz-hero-stats div:first-child {
+  border-left: 0;
+}
+
+.vz-hero-stats dt {
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ds-text-dim);
+}
+
+.vz-hero-stats dd {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ds-text);
+  white-space: nowrap;
+}
+
+.vz-hero-stats dd.is-on {
+  color: var(--ds-emerald);
+}
+
+.vz-hero-stats dd.is-off {
+  color: var(--ds-text-muted);
+}
+
+.vz-alert-ok {
+  border-color: rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.08);
+}
+
+/* ---------- grilla ---------- */
+.vz-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: var(--ds-gutter);
+  align-items: start;
+}
+
+.vz-col {
+  display: grid;
+  gap: var(--ds-gutter);
+  min-width: 0;
+}
+
+.vz-card {
+  display: grid;
+  gap: 18px;
+  padding: 20px;
+  min-width: 0;
+}
+
+.vz-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.vz-card-head h3 {
+  margin: 0;
+  font-family: var(--ds-font-headline);
+  font-size: 16px;
+  line-height: 24px;
+  color: var(--ds-text);
+}
+
+.vz-sub {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ds-text-dim);
+}
+
+.vz-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--ds-border);
+}
+
+.vz-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vz-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ---------- switch (checkbox nativo con role=switch) ---------- */
+.vz-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px 6px 6px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-full);
+  font-size: 12px;
+  color: var(--ds-text-2);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.vz-switch input {
+  appearance: none;
+  position: relative;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  border-radius: 999px;
+  background: var(--ds-surface-2-solid);
+  border: 1px solid var(--ds-border-strong);
+  cursor: pointer;
+  transition: background var(--ds-dur) var(--ds-ease);
+}
+
+.vz-switch input::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--ds-text-muted);
+  transition: transform var(--ds-dur) var(--ds-ease), background var(--ds-dur) var(--ds-ease);
+}
+
+.vz-switch input:checked {
+  background: rgba(16, 185, 129, 0.25);
+  border-color: var(--ds-emerald);
+}
+
+.vz-switch input:checked::after {
+  transform: translateX(14px);
+  background: var(--ds-emerald);
+}
+
+.vz-switch input:focus-visible {
+  outline: 2px solid var(--ds-cyan);
+  outline-offset: 2px;
+}
+
+/* ---------- opciones (radios nativos dentro de tarjetas) ---------- */
+.vz-field {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.vz-roles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.vz-voices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.vz-option {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-2);
+  transition: border-color var(--ds-dur) var(--ds-ease), background var(--ds-dur) var(--ds-ease);
+}
+
+.vz-option:hover {
+  border-color: var(--ds-border-strong);
+}
+
+.vz-option:has(input:checked) {
+  border-color: var(--ds-cyan);
+  background: var(--ds-cyan-soft);
+}
+
+.vz-option:has(input:focus-visible) {
+  outline: 2px solid var(--ds-cyan);
+  outline-offset: 2px;
+}
+
+.vz-option input[type="radio"] {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  margin: 0;
+}
+
+.vz-role {
+  cursor: pointer;
+  align-content: start;
+}
+
+.vz-role > i {
+  font-size: 15px;
+  color: var(--ds-cyan);
+  margin-bottom: 4px;
+}
+
+.vz-option-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ds-text);
+  padding-right: 18px;
+}
+
+.vz-option-hint {
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--ds-text-dim);
+}
+
+.vz-voice {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding-right: 8px;
+}
+
+.vz-voice-pick {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  cursor: pointer;
+}
+
+.vz-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--ds-border);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ds-text-2);
+  cursor: pointer;
+}
+
+.vz-icon-btn:hover:not(:disabled),
+.vz-icon-btn:focus-visible {
+  color: var(--ds-cyan);
+  border-color: var(--ds-cyan);
+}
+
+.vz-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: wait;
+}
+
+/* La voz elegida se marca con la tarjeta; el radio nativo queda accesible pero oculto visualmente. */
+.vz-voice-pick input[type="radio"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* ---------- sliders nativos ---------- */
+.vz-sliders {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.vz-slider {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.vz-slider .ds-label {
+  grid-column: 1 / -1;
+}
+
+.vz-slider input[type="range"] {
+  width: 100%;
+  margin: 0;
+}
+
+.vz-slider output {
+  min-width: 52px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--ds-text-2);
+}
+
+@supports not (accent-color: red) {
+  .vz-slider input[type="range"] {
+    appearance: none;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--ds-surface-2-solid);
+  }
+
+  .vz-slider input[type="range"]::-webkit-slider-thumb {
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--ds-cyan);
+  }
+
+  .vz-slider input[type="range"]::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--ds-cyan);
+  }
+}
+
+.vz-input {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius);
+  background: var(--ds-input);
+  color: var(--ds-text);
+  font: inherit;
+  font-size: 13px;
+  resize: vertical;
+}
+
+.vz-input:focus-visible {
+  outline: 2px solid var(--ds-cyan);
+  outline-offset: 1px;
+}
+
+/* ---------- motor ---------- */
+.vz-chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.vz-chain li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-full);
+  font-size: 12px;
+  color: var(--ds-text-muted);
+}
+
+.vz-chain li + li:not(.vz-chain-head)::before {
+  content: "→";
+  margin-right: 2px;
+  color: var(--ds-text-dim);
+}
+
+.vz-chain li.vz-chain-head {
+  border: 0;
+  padding-left: 0;
+  min-width: 64px;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ds-text-dim);
+}
+
+.vz-chain li.vz-chain-head + li::before {
+  content: none;
+}
+
+.vz-chain li.is-primary {
+  border-color: rgba(0, 240, 255, 0.4);
+  color: var(--ds-text);
+}
+
+.vz-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--ds-radius-full);
+  border: 1px solid var(--ds-border);
+  font-size: 11px;
+  color: var(--ds-text-muted);
+}
+
+.vz-pill--warn {
+  border-color: rgba(245, 158, 11, 0.45);
+  color: var(--ds-amber);
+}
+
+/* ---------- prueba en vivo ---------- */
+.vz-test {
+  position: sticky;
+  top: 16px;
+  grid-template-rows: auto auto auto auto minmax(0, 1fr);
+  max-height: calc(100dvh - 32px);
+}
+
+.vz-stage {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 22px 12px 18px;
+  border: 1px dashed var(--ds-border);
+  border-radius: var(--ds-radius-lg);
+  background: radial-gradient(circle at 50% 38%, rgba(0, 240, 255, 0.08), transparent 60%);
+}
+
+.vz-mic {
+  --level: 0;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 112px;
+  height: 112px;
+  border: 1px solid rgba(0, 240, 255, 0.45);
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 35%, rgba(0, 240, 255, 0.3), rgba(0, 240, 255, 0.06) 70%), var(--ds-surface-1-solid);
+  color: var(--ds-cyan);
+  font-size: 34px;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  transition: transform var(--ds-dur) var(--ds-ease), box-shadow var(--ds-dur) var(--ds-ease);
+}
+
+.vz-mic:hover:not(:disabled) {
+  box-shadow: 0 0 28px -6px rgba(0, 240, 255, 0.55);
+}
+
+.vz-mic:focus-visible {
+  outline: 2px solid var(--ds-cyan);
+  outline-offset: 4px;
+}
+
+.vz-mic[aria-pressed="true"] {
+  transform: scale(0.96);
+  border-color: var(--ds-rose);
+  color: var(--ds-rose-text);
+  background: radial-gradient(circle at 50% 35%, rgba(244, 63, 94, 0.32), rgba(244, 63, 94, 0.06) 70%), var(--ds-surface-1-solid);
+}
+
+.vz-mic:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.vz-mic-ring {
+  position: absolute;
+  inset: -10px;
+  border-radius: 50%;
+  border: 2px solid rgba(244, 63, 94, 0.55);
+  opacity: 0;
+  transform: scale(calc(1 + var(--level) * 0.35));
+  transition: transform 80ms linear, opacity var(--ds-dur) var(--ds-ease);
+  pointer-events: none;
+}
+
+.vz-mic[aria-pressed="true"] .vz-mic-ring {
+  opacity: 1;
+}
+
+.vz-stage[data-state="thinking"] .vz-mic {
+  border-color: var(--ds-violet);
+  color: var(--ds-violet-text);
+}
+
+.vz-mic-label {
+  margin: 4px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ds-text);
+}
+
+.vz-typed {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.vz-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--ds-rose-text);
+}
+
+.vz-log {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  min-height: 160px;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+}
+
+.vz-empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 24px 12px;
+  text-align: center;
+  color: var(--ds-text-dim);
+  font-size: 13px;
+}
+
+.vz-empty i {
+  font-size: 22px;
+}
+
+.vz-empty p {
+  margin: 0;
+  max-width: 46ch;
+}
+
+.vz-turn {
+  display: grid;
+  gap: 8px;
+}
+
+.vz-bubble {
+  display: grid;
+  gap: 6px;
+  max-width: 92%;
+  padding: 10px 14px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-lg);
+  font-size: 14px;
+  line-height: 21px;
+}
+
+.vz-bubble p {
+  margin: 0;
+  color: var(--ds-text);
+  white-space: pre-wrap;
+}
+
+.vz-bubble--user {
+  justify-self: end;
+  background: var(--ds-violet-soft);
+  border-color: rgba(139, 92, 246, 0.35);
+}
+
+.vz-bubble--agent {
+  justify-self: start;
+  background: var(--ds-surface-2);
+}
+
+.vz-bubble-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: var(--ds-text-dim);
+}
+
+.vz-turn-foot {
+  display: grid;
+  grid-template-columns: auto minmax(60px, 1fr);
+  align-items: center;
+  gap: 6px 10px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ds-border);
+}
+
+.vz-timeline {
+  display: flex;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--ds-surface-2-solid);
+}
+
+.vz-seg {
+  flex-basis: 0;
+  min-width: 3px;
+}
+
+.vz-seg--stt {
+  background: var(--ds-violet);
+}
+
+.vz-seg--agent {
+  background: var(--ds-cyan);
+}
+
+.vz-seg--tts {
+  background: var(--ds-emerald);
+}
+
+.vz-timings {
+  grid-column: 1 / -1;
+  font-size: 11px;
+  color: var(--ds-text-muted);
+}
+
+.vz-visually-hidden {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  clip-path: inset(50%) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+/* ---------- responsive ---------- */
+@media (max-width: 1179px) {
+  .vz-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .vz-test {
+    position: static;
+    max-height: none;
+    order: -1; /* en una columna, probar va primero: es lo que mas se usa */
+  }
+
+  .vz-log {
+    max-height: 520px;
+  }
+}
+
+@media (max-width: 767px) {
+  .vz-roles,
+  .vz-sliders {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .vz-hero-stats {
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
+  }
+
+  .vz-hero-stats div {
+    border-left: 0;
+    border-top: 1px solid var(--ds-border);
+  }
+
+  .vz-hero-stats div:first-child {
+    border-top: 0;
+  }
+
+  .vz-typed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vz-mic,
+  .vz-mic-ring,
+  .vz-option,
+  .vz-switch input,
+  .vz-switch input::after {
+    transition: none;
+  }
+}

@@ -176,6 +176,16 @@ public class JdbcFlowRepository {
         );
     }
 
+    public Optional<String> findVersionGraph(String flowId, int version) {
+        List<String> rows = jdbcTemplate.query(
+            "SELECT graph_json FROM flow_versions WHERE flow_id = ? AND version = ?",
+            (rs, rowNum) -> rs.getString("graph_json"),
+            flowId,
+            version
+        );
+        return rows.stream().findFirst();
+    }
+
     private Optional<Flow> findByIdScoped(String flowId, String orgId, String companyId) {
         return findScoped(flowId, orgId, companyId);
     }

@@ -1,0 +1,90 @@
+/* Fase 22: comercio del agente (archivo nuevo). */
+
+.cp-root {
+  gap: 12px;
+}
+
+.cp-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+
+.cp-field {
+  grid-column: span 4;
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ds-text-muted);
+}
+
+.cp-check {
+  grid-column: span 2;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--ds-text-2);
+}
+
+.cp-actions {
+  grid-column: span 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.cp-stages {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: stage;
+}
+
+.cp-stages li {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: var(--ds-radius-md);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-2);
+  counter-increment: stage;
+}
+
+.cp-stages li.is-off {
+  opacity: 0.55;
+  border-style: dashed;
+}
+
+.cp-stage-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ds-text);
+}
+
+.cp-stage-name::before {
+  content: counter(stage) ". ";
+  color: var(--ds-text-dim);
+}
+
+.cp-stage-meta {
+  font-size: 11px;
+  color: var(--ds-text-dim);
+}
+
+@media (max-width: 1100px) {
+  .cp-field,
+  .cp-check,
+  .cp-actions {
+    grid-column: span 12;
+  }
+
+  .cp-stages {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

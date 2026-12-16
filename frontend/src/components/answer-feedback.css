@@ -1,0 +1,21 @@
+.af { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; color: var(--ds-text-muted); }
+.af-bar { display: flex; gap: 6px; align-items: center; }
+.af-bar > span { margin-right: 4px; }
+.af-btn {
+  all: unset; cursor: pointer; display: inline-grid; place-items: center; width: 32px; height: 32px;
+  border: 1px solid var(--ds-border); border-radius: var(--ds-radius-md); color: var(--ds-text-2);
+}
+.af-btn:hover { background: var(--ds-surface-hover); }
+.af-btn:focus-visible { outline: 2px solid var(--ds-cyan); outline-offset: 1px; }
+.af-btn[aria-expanded="true"] { border-color: var(--ds-rose); color: var(--ds-rose-text); }
+.af-btn:disabled { opacity: 0.5; cursor: default; }
+.af-form { display: flex; flex-direction: column; gap: 8px; }
+.af-form label { display: flex; flex-direction: column; gap: 4px; }
+.af-form textarea {
+  background: var(--ds-input); color: var(--ds-text); border: 1px solid var(--ds-border-strong);
+  border-radius: var(--ds-radius-md); padding: 8px 10px; font: inherit; font-size: 13.5px; resize: vertical;
+}
+.af-form textarea:focus-visible { outline: 2px solid var(--ds-cyan); outline-offset: 1px; }
+.af-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.af-done { margin: 10px 0 0; display: flex; gap: 6px; align-items: center; color: var(--ds-emerald); }
+.af-error { margin: 0; color: var(--ds-rose-text); }

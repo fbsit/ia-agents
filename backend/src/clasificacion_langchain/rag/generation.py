@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Protocol
 from urllib import error, request
@@ -11,7 +12,10 @@ from langchain_core.messages import BaseMessage
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableLambda
 
+from clasificacion_langchain import llm_cache
+from clasificacion_langchain.analytics.llm_usage import record_llm_failure, record_llm_result
 from clasificacion_langchain.rag.schemas import RetrievedChunk
+from clasificacion_langchain.settings.llm_keys import env_key
 
 
 def _normalize_text(text: str) -> str:
@@ -58,6 +62,15 @@ def _env_bool(name: str, default: bool) -> bool:
         return default
     value = raw.strip().lower()
     return value in {"1", "true", "yes", "on", "si", "y"}
+
+
+GROUNDING_RULES = (
+    "Usa solo la evidencia del contexto recuperado: no completes con conocimiento propio ni agregues comportamientos, "
+    "causas, consecuencias, valores o recomendaciones que el contexto no diga textualmente. "
+    "Si el contexto habla de otro tema que el preguntado, no lo adaptes para que parezca la respuesta: di que esa "
+    "informacion no esta en el conocimiento disponible y, si sirve, menciona en una frase que tema relacionado si hay. "
+    "Si la evidencia alcanza solo en parte, responde esa parte y aclara que falta. "
+)
 
 
 def _no_context_mode() -> str:
@@ -194,6 +207,26 @@ def tune_answer_style(answer: str, query: str | None = None) -> str:
     return "\n".join(deduped)
 
 
+def channel_length_limits(channel: str | None) -> tuple[int, int]:
+    """(max_chars, max_lines) del canal: la misma tabla que aplica enforce_channel_response_contract."""
+    clean_channel = (channel or "").strip().lower()
+    if clean_channel == "mobile":
+        return 3500, 45  # el dueno por WhatsApp (un mensaje admite 4096 caracteres)
+    if "whatsapp" in clean_channel:
+        return 420, 3
+    if clean_channel in {"web", "widget_web", "widget_public"}:
+        return 560, 4
+    if clean_channel == "voice":
+        return 480, 4  # ~30 s hablado; el canal de voz ademas limpia markdown antes de leer
+    if clean_channel in {"schedule", "schedule_propose"}:
+        return 1500, 14  # aviso de una rutina programada (resumen del dia, alertas)
+    if clean_channel in {"task", "task_read"}:
+        return 12000, 220  # borrador de una tarea larga (informe, comparacion, respuesta propuesta)
+    if clean_channel == "mcp":
+        return 2400, 24  # respuesta a un developer por el MCP de la biblioteca
+    return 700, 4
+
+
 def enforce_channel_response_contract(
     answer: str,
     *,
@@ -205,14 +238,7 @@ def enforce_channel_response_contract(
     if not normalized:
         return ""
 
-    max_chars = 700
-    max_lines = 4
-    if "whatsapp" in clean_channel:
-        max_chars = 420
-        max_lines = 3
-    elif clean_channel in {"web", "widget_web", "widget_public"}:
-        max_chars = 560
-        max_lines = 4
+    max_chars, max_lines = channel_length_limits(clean_channel)
 
     lines = [line.strip() for line in normalized.split("\n") if line.strip()]
     compacted: list[str] = []
@@ -247,8 +273,25 @@ def _presentation_score(chunk: RetrievedChunk) -> float:
     return chunk.score + heading_bonus - path_penalty - checklist_penalty
 
 
+_GREETING_ONLY = re.compile(
+    r"^\s*(hola|holi|buenas|buen[oa]s?\s+(d[ií]as|tardes|noches)|hey|qu[eé]\s+tal|saludos)\b[\s!.,¡¿?a-záéíóúñ]{0,40}$",
+    re.IGNORECASE,
+)
+
+
+def _current_message(query: str) -> str:
+    """El mensaje del usuario: la consulta contextual del agente lo trae al final, bajo '## Consulta actual'."""
+    marker = "## Consulta actual"
+    return query.rsplit(marker, 1)[1].strip() if marker in query else query.strip()
+
+
 def _fallback_no_context_answer(query: str) -> str:
-    return "Hola. Puedo ayudarte con la tienda; decime qué necesitás y te acompaño con eso."
+    # Sin LLM el orquestador no distingue un saludo de una pregunta, asi que se decide aqui.
+    # La primera oracion debe sostenerse sola: tune_answer_style puede quedarse solo con ella
+    # en consultas factuales. No asumir que el agente es de una tienda.
+    if _GREETING_ONLY.match(_current_message(query)):
+        return "Hola. Contame en qué te puedo ayudar."
+    return "No tengo conocimiento cargado sobre eso por ahora. Si me das más detalles, intento ayudarte con lo que tengo."
 
 
 def format_context(
@@ -323,7 +366,7 @@ class OpenAIAnswerGenerator:
     _answer_chain: object | None = field(default=None, init=False, repr=False)
 
     def _api_key(self) -> str:
-        token = self.api_key or os.getenv("OPENAI_API_KEY", "")
+        token = self.api_key or env_key("openai")
         if not token:
             raise ValueError(
                 "OPENAI_API_KEY no esta configurada. "
@@ -378,14 +421,19 @@ class OpenAIAnswerGenerator:
             },
         )
 
+        started_at = time.perf_counter()
         try:
             with request.urlopen(req, timeout=self.timeout_seconds) as response:
                 result = json.loads(response.read().decode("utf-8"))
         except error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="ignore")
+            record_llm_failure(purpose="generation", provider="openai", requested_model=self.model, started_at=started_at, error=f"http_{exc.code}")
             raise RuntimeError(f"Error HTTP de OpenAI: {detail}") from exc
         except error.URLError as exc:
+            record_llm_failure(purpose="generation", provider="openai", requested_model=self.model, started_at=started_at, error="url_error")
             raise RuntimeError(f"No se pudo conectar con OpenAI: {exc.reason}") from exc
+        # Telemetria: modelo y tokens reales del campo usage de la respuesta.
+        record_llm_result(purpose="generation", provider="openai", requested_model=self.model, result=result, started_at=started_at)
 
         choices = result.get("choices", [])
         if not choices:
@@ -406,8 +454,8 @@ class OpenAIAnswerGenerator:
                     (
                         "Sos un asistente empresarial experto en capacitacion interna. "
                         "Responde SIEMPRE en espanol profesional, claro y didactico. "
-                        "Usa solo la evidencia del contexto recuperado. "
-                        "Si no alcanza la evidencia, dilo explicitamente y pedi mas contexto. "
+                        + GROUNDING_RULES
+                        + "Si no alcanza la evidencia, dilo explicitamente. "
                         "Objetivo del agente: {objective}. "
                         "Tono requerido: {tone}. "
                         "Reglas del rol y conocimiento compartido: {system_rules}."
@@ -507,7 +555,7 @@ class AnthropicAnswerGenerator:
     api_key: str | None = None
 
     def _api_key(self) -> str:
-        token = self.api_key or os.getenv("ANTHROPIC_API_KEY", "")
+        token = self.api_key or env_key("anthropic")
         if not token:
             raise ValueError(
                 "ANTHROPIC_API_KEY no esta configurada. "
@@ -520,7 +568,7 @@ class AnthropicAnswerGenerator:
             "model": self.model,
             "max_tokens": 700,
             "temperature": 0.15,
-            "system": system_prompt,
+            "system": llm_cache.anthropic_system(system_prompt),
             "messages": [{"role": "user", "content": user_prompt}],
         }
 
@@ -536,16 +584,21 @@ class AnthropicAnswerGenerator:
             },
         )
 
+        started_at = time.perf_counter()
         try:
             with request.urlopen(req, timeout=self.timeout_seconds) as response:
                 result = json.loads(response.read().decode("utf-8"))
         except error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="ignore")
+            record_llm_failure(purpose="generation", provider="anthropic", requested_model=self.model, started_at=started_at, error=f"http_{exc.code}")
             raise RuntimeError(f"Error HTTP de Claude/Anthropic: {detail}") from exc
         except error.URLError as exc:
+            record_llm_failure(purpose="generation", provider="anthropic", requested_model=self.model, started_at=started_at, error="url_error")
             raise RuntimeError(
                 f"No se pudo conectar con Claude/Anthropic: {exc.reason}"
             ) from exc
+        # Telemetria: modelo y tokens reales (usage.input_tokens / output_tokens).
+        record_llm_result(purpose="generation", provider="anthropic", requested_model=self.model, result=result, started_at=started_at)
 
         blocks = result.get("content", [])
         texts: list[str] = []
@@ -598,8 +651,8 @@ class AnthropicAnswerGenerator:
         system_prompt = (
             "Sos un asistente empresarial experto en capacitacion interna. "
             "Responde SIEMPRE en espanol profesional, claro y didactico. "
-            "Usa solo la evidencia del contexto recuperado. "
-            "Si no alcanza la evidencia, dilo explicitamente y pedi mas contexto. "
+            + GROUNDING_RULES
+            + "Si no alcanza la evidencia, dilo explicitamente. "
             f"Objetivo del agente: {objective or 'Resolver consultas de negocio con precision'}. "
             f"Tono requerido: {tone or 'profesional'}. "
             f"Reglas del rol y conocimiento compartido: {system_rules or 'Sin reglas adicionales.'}."
@@ -634,8 +687,8 @@ def build_remote_generator(
     anthropic_api_key: str | None = None,
 ) -> AnswerGenerator | None:
     provider = normalize_generation_provider(generation_provider)
-    effective_openai_key = openai_api_key or os.getenv("OPENAI_API_KEY", "")
-    effective_anthropic_key = anthropic_api_key or os.getenv("ANTHROPIC_API_KEY", "")
+    effective_openai_key = openai_api_key or env_key("openai")
+    effective_anthropic_key = anthropic_api_key or env_key("anthropic")
     openai_available = bool(effective_openai_key)
     anthropic_available = bool(effective_anthropic_key)
 

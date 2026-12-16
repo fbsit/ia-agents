@@ -1,0 +1,50 @@
+/* Panel de la plataforma. */
+
+.pf-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pf-chip {
+  padding: 4px 10px;
+  border: 1px solid var(--ds-border);
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.pf-table tr.is-open > td {
+  border-bottom: 0;
+}
+
+.pf-editor-row > td {
+  background: var(--ds-surface-2, rgba(127, 127, 127, 0.06));
+}
+
+.pf-editor {
+  display: grid;
+  gap: var(--ds-space-sm);
+  padding: var(--ds-space-sm) 0;
+}
+
+.pf-editor .ds-btn {
+  justify-self: start;
+}
+
+.pf-editor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--ds-space-sm);
+}
+
+.pf-wide {
+  grid-column: 1 / -1;
+}
+
+.pf-payment {
+  display: grid;
+  gap: var(--ds-space-sm);
+  padding-top: var(--ds-space-sm);
+  border-top: 1px dashed var(--ds-border);
+  font-size: 13px;
+}

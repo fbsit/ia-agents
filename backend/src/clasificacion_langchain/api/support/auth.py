@@ -71,7 +71,14 @@ def validate_internal_signature(
 ) -> None:
     shared_secret = os.getenv("AI_ENGINE_SHARED_SECRET", "").strip()
     if not shared_secret:
-        return
+        # Sin secreto, cualquiera que llegue al motor podria hablar como cualquier tenant
+        # (X-Company-Id lo manda el cliente). Solo se acepta sin firma si se pide explicito.
+        if os.getenv("AI_ENGINE_ALLOW_UNSIGNED_INTERNAL", "").strip().lower() in {"1", "true", "yes"}:
+            return
+        raise HTTPException(
+            status_code=503,
+            detail="AI_ENGINE_SHARED_SECRET no configurado: rutas internas deshabilitadas",
+        )
 
     clean_signature = (signature or "").strip()
     clean_timestamp = (timestamp or "").strip()

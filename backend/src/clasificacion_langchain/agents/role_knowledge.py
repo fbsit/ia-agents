@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from pathlib import Path
 import shutil
+from typing import Callable
 
 from clasificacion_langchain.agents.repository import AgentRecord
 from clasificacion_langchain.rag.loaders import load_text_content
@@ -23,17 +25,54 @@ class RoleContext:
     runtime_context: str
 
 
+# Fase 25: el agente decide su rol en canales configurables (hoy: voice, via VoiceService.role_for).
+# Devuelve None para dejar la regla por canal.
+RoleResolver = Callable[[AgentRecord, "str | None"], "str | None"]
+_ROLE_RESOLVER: RoleResolver | None = None
+KNOWN_ROLES = {"whatsapp_seller", "web_support_seller", "personal_assistant"}
+
+
+def set_role_resolver(resolver: RoleResolver | None) -> None:
+    global _ROLE_RESOLVER
+    _ROLE_RESOLVER = resolver
+
+
+def resolve_role(agent: AgentRecord, channel: str | None) -> str:
+    if _ROLE_RESOLVER is not None:
+        try:
+            chosen = _ROLE_RESOLVER(agent, channel)
+        except Exception:  # noqa: BLE001 - una configuracion rota no debe tumbar el chat
+            chosen = None
+        if chosen in KNOWN_ROLES:
+            return chosen
+    return role_for_channel(channel)
+
+
+VOICE_RUNTIME_NOTE = (
+    " Estas respondiendo por voz: tu respuesta se lee en voz alta. Responde en 1 a 3 frases naturales, "
+    "sin listas, tablas, markdown ni URLs; si hay detalle largo, resume y ofrece dejarlo en pantalla."
+)
+
+
+MOBILE_RUNTIME_NOTE = (
+    " Le escribes a tu dueno por WhatsApp desde su celular: respuestas claras y directas, en parrafos cortos o listas "
+    "breves; sin tablas ni encabezados markdown (WhatsApp no los muestra). Si una accion necesita su confirmacion, "
+    "el sistema le muestra botones: no le pidas que escriba 'si'. Antes de decir que no tienes acceso a algo (su correo, "
+    "su PC, su musica, sus archivos), revisa tus herramientas: si una sirve, usala."
+)
+
+
 def role_for_channel(channel: str | None) -> str:
     normalized = (channel or "api").strip().lower()
     if "whatsapp" in normalized:
         return "whatsapp_seller"
-    if normalized == "voice":
-        return "personal_assistant"
+    if normalized in {"voice", "mobile"}:
+        return "personal_assistant"  # mobile: el dueno por WhatsApp (channels/whatsapp_owner.py)
     return "web_support_seller"
 
 
 def build_role_context(agent: AgentRecord, channel: str | None) -> RoleContext:
-    role_key = role_for_channel(channel)
+    role_key = resolve_role(agent, channel)
     system_rules = _load_role_rules(role_key)
     channel_name = (channel or "api").strip() or "api"
 
@@ -66,6 +105,22 @@ def build_role_context(agent: AgentRecord, channel: str | None) -> RoleContext:
             "Debes responder con precision comercial, usar tools primero y orientar la compra web sin "
             "inventar un cierre conversacional fuera del canal."
         )
+
+    if channel_name.lower() == "voice" and role_key != "personal_assistant":
+        runtime_context = re.sub(r"Canal actual: [\w-]+\.", "Canal actual: voice.", runtime_context) + VOICE_RUNTIME_NOTE
+    elif channel_name.lower() == "voice":
+        runtime_context += VOICE_RUNTIME_NOTE
+    elif channel_name.lower() == "mobile":
+        # Sin la nota de voz del asistente personal: aqui se lee, no se escucha.
+        runtime_context = "Canal actual: WhatsApp del dueno. Rol operativo: asistente personal (no comercial)." + MOBILE_RUNTIME_NOTE
+
+    from clasificacion_langchain.rag.generation import channel_length_limits
+
+    max_chars, max_lines = channel_length_limits(channel_name)
+    system_rules = (system_rules or "").rstrip() + (
+        f"\nLargo de la respuesta en este canal: como maximo {max_chars} caracteres y {max_lines} lineas; "
+        "lo que pase de ese largo se corta antes de enviarse."
+    )
 
     base_objective = (agent.objective or "").strip()
     merged_objective = role_objective if not base_objective else f"{role_objective} Objetivo adicional del tenant: {base_objective}"

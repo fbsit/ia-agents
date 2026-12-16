@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from clasificacion_langchain.agents.commerce.state import normalize_stage as normalize_checkout_stage
+from clasificacion_langchain.commerce.domain.state import normalize_stage as normalize_checkout_stage
 
 
 WORKFLOW_STAGES = {

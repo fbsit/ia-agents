@@ -29,6 +29,7 @@ from clasificacion_langchain.analytics.retrieval_audit import (
     RetrievalAuditSummaryRow,
 )
 from clasificacion_langchain.settings.service import TenantLlmSettings
+from clasificacion_langchain.settings.llm_keys import platform_key, platform_key_allowed
 
 
 def extract_bearer_token(authorization: str | None) -> str:
@@ -81,8 +82,9 @@ def mask_secret(secret: str) -> str | None:
 
 
 def settings_payload(settings: TenantLlmSettings) -> TenantLlmSettingsPayload:
-    env_openai_key = os.getenv("OPENAI_API_KEY", "").strip()
-    env_anthropic_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
+    # La clave de plataforma solo cuenta (y se muestra) si LLM_PLATFORM_KEY_FALLBACK la habilita para este tenant.
+    env_openai_key = platform_key("openai") if platform_key_allowed(settings.company_id) else ""
+    env_anthropic_key = platform_key("anthropic") if platform_key_allowed(settings.company_id) else ""
     has_tenant_openai_key = bool(settings.openai_api_key)
     has_tenant_anthropic_key = bool(settings.anthropic_api_key)
     has_openai_api_key = has_tenant_openai_key or bool(env_openai_key)

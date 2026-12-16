@@ -1,0 +1,54 @@
+/* Fase 25: identidad visual por proveedor (pv-*). El color llega en la variable --pv-color. */
+.pv-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px 0 3px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--pv-color, #64748b) 55%, transparent);
+  background: color-mix(in srgb, var(--pv-color, #64748b) 14%, transparent);
+  color: var(--ds-text);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pv-badge--sm {
+  height: 20px;
+  font-size: 11px;
+}
+
+.pv-mono {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--pv-color, #64748b);
+  color: #0b1220;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.pv-badge--sm .pv-mono {
+  min-width: 14px;
+  height: 14px;
+  font-size: 9px;
+}
+
+.pv-warn {
+  color: var(--ds-amber-text, #fbbf24);
+  font-weight: 500;
+}
+
+/* Franja de acento del proveedor (tarjetas, secciones, cabecera del editor). */
+.pv-accent {
+  box-shadow: inset 3px 0 0 var(--pv-color, #64748b);
+}
+
+.pv-accent-top {
+  border-top: 2px solid var(--pv-color, #64748b) !important;
+}

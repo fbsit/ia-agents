@@ -8,6 +8,7 @@ import numpy as np
 
 from clasificacion_langchain.rag.embeddings import OpenAIEmbeddingClient
 from clasificacion_langchain.rag.schemas import ChunkedDocument, RetrievedChunk
+from .source_scope import source_allowed
 
 
 def _normalize_rows(matrix: np.ndarray) -> np.ndarray:
@@ -127,7 +128,7 @@ class DenseVectorIndex:
             return []
 
         company_indices = [
-            idx for idx, chunk in enumerate(self.chunks) if chunk.company_id == company_id
+            idx for idx, chunk in enumerate(self.chunks) if chunk.company_id == company_id and source_allowed(chunk.source)
         ]
         if not company_indices:
             return []

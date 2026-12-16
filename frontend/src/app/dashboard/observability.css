@@ -1,0 +1,7 @@
+/* Fase 15: agregados de observabilidad real en el dashboard.
+   Archivo nuevo: el dev server no recarga ediciones de CSS existentes. */
+
+.db-usage-real {
+  margin: 12px 0 0;
+  font-size: 11.5px;
+}

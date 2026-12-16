@@ -1,0 +1,38 @@
+# HTTPS automatico para los tres dominios (docker-compose.prod.yml). Ver deploy/PRODUCCION.md.
+{
+	email {$ACME_EMAIL}
+}
+
+{$CONSOLE_DOMAIN} {
+	encode gzip
+	reverse_proxy console:3000
+}
+
+{$API_DOMAIN} {
+	encode gzip
+	reverse_proxy platform-api:8081 {
+		# Chat por SSE y reindexado: sin buffer ni corte temprano.
+		flush_interval -1
+		transport http {
+			read_timeout 300s
+		}
+	}
+}
+
+# El motor solo expone lo que tiene que llamar alguien de afuera (Meta, Stripe, Mercado Pago, el widget en la web
+# del cliente). Las rutas /api/internal/ai/* van firmadas desde Spring por la red interna y aqui no se publican,
+# salvo el webhook antiguo de WhatsApp por agente.
+{$ENGINE_DOMAIN} {
+	encode gzip
+	@public {
+		path /api/webhooks/* /api/public/* /api/internal/ai/agents/*/channels/whatsapp/webhook /health
+	}
+	handle @public {
+		reverse_proxy ai-engine:8000 {
+			flush_interval -1
+		}
+	}
+	handle {
+		respond "No encontrado" 404
+	}
+}

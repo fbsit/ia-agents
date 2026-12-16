@@ -27,6 +27,7 @@ from ..dependencies import (
     resolve_company_id,
 )
 from ..runtime import RuntimeContainer
+from clasificacion_langchain.api.support.versioning import tracked
 
 
 router = APIRouter(prefix="/agents", tags=["agents"])
@@ -86,7 +87,7 @@ def update_agent(
 ) -> AgentPayload:
     agent = get_accessible_agent(runtime, principal, agent_id)
     try:
-        updated = runtime.agent_service.update_agent(
+        updated = tracked(runtime, agent, "agent", getattr(principal, "user_id", None), lambda: runtime.agent_service.update_agent(
             agent,
             name=payload.name,
             objective=payload.objective,
@@ -99,7 +100,7 @@ def update_agent(
             clubhx_tenant_id=payload.clubhx_tenant_id,
             clubhx_shop_domain=payload.clubhx_shop_domain,
             clubhx_storefront_url=payload.clubhx_storefront_url,
-        )
+        ))
     except AgentValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return to_agent_payload(updated, len(runtime.agent_service.list_documents(updated.agent_id)))
@@ -148,6 +149,13 @@ def chat_with_agent(
     agent = get_accessible_agent(runtime, principal, agent_id)
     company_id = resolve_company_id(runtime, principal, agent.company_id)
     session_id = (payload.session_id or principal.user_id).strip()
+    subject = None
+    memory_service = getattr(runtime, "memory_service", None)
+    if memory_service is not None:
+        try:
+            subject = memory_service.api_subject(agent, principal_user_id=principal.user_id, user_id=payload.user_id, user_hash=payload.user_hash)
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
     try:
         answer = runtime.agent_service.chat(
             agent=agent,
@@ -159,6 +167,7 @@ def chat_with_agent(
             use_openai=payload.use_openai_generation,
             generation_provider=payload.generation_provider,
             generation_model=payload.generation_model,
+            subject=subject,
         )
     except AgentValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -180,4 +189,8 @@ def chat_with_agent(
         cart_action=answer.cart_action,
         cart_actions=answer.cart_actions,
         products=answer.products,
+        pending_action=answer.pending_action,
+        tool_calls=answer.tool_calls,
+        display_blocks=answer.display_blocks,
+        memory=answer.memory,
     )

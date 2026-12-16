@@ -1,0 +1,63 @@
+# Produccion en un servidor (VPS) con HTTPS automatico. Se usa ENCIMA del docker-compose.yml:
+#
+#   docker compose --env-file .env.docker -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# Caddy publica solo 80/443 y saca los certificados solo (Let's Encrypt):
+#   CONSOLE_DOMAIN  -> consola (Next.js)
+#   API_DOMAIN      -> platform-api (Spring): lo que llama la consola
+#   ENGINE_DOMAIN   -> motor, SOLO rutas publicas: webhooks de WhatsApp y de pagos, widget y artefactos de skills
+# Postgres, Redis, S3 local y el resto del motor quedan dentro de la red de Docker. Ver deploy/PRODUCCION.md.
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - console
+      - platform-api
+      - ai-engine
+    environment:
+      CONSOLE_DOMAIN: ${CONSOLE_DOMAIN:?definir CONSOLE_DOMAIN en .env.docker}
+      API_DOMAIN: ${API_DOMAIN:?definir API_DOMAIN en .env.docker}
+      ENGINE_DOMAIN: ${ENGINE_DOMAIN:?definir ENGINE_DOMAIN en .env.docker}
+      ACME_EMAIL: ${ACME_EMAIL:?definir ACME_EMAIL en .env.docker (avisos de Lets Encrypt)}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+
+  postgres:
+    ports: !reset []
+
+  s3:
+    ports: !reset []
+
+  ai-engine:
+    ports: !reset []
+    environment:
+      AI_ENGINE_PUBLIC_BASE_URL: https://${ENGINE_DOMAIN}
+
+  worker:
+    environment:
+      AI_ENGINE_PUBLIC_BASE_URL: https://${ENGINE_DOMAIN}
+
+  platform-api:
+    ports: !reset []
+    environment:
+      AI_ENGINE_PUBLIC_BASE_URL: https://${ENGINE_DOMAIN}
+      OAUTH_REDIRECT_BASE: https://${API_DOMAIN}
+      CONSOLE_BASE_URL: https://${CONSOLE_DOMAIN}
+      APP_CORS_ALLOWED_ORIGINS: https://${CONSOLE_DOMAIN}
+
+  console:
+    build:
+      args:
+        NEXT_PUBLIC_PLATFORM_API_BASE_URL: https://${API_DOMAIN}
+    ports: !reset []
+
+volumes:
+  caddydata:
+  caddyconfig:

@@ -206,8 +206,8 @@ class PostgresIdentityStore:
                 )
             conn.commit()
 
-    def create_organization(self, name: str, company_id: str) -> OrganizationRecord:
-        org_id = uuid4().hex
+    def create_organization(self, name: str, company_id: str, org_id: str | None = None) -> OrganizationRecord:
+        org_id = (org_id or "").strip() or uuid4().hex
         normalized_company = company_id.strip().lower()
         created_at = int(datetime.now(UTC).timestamp())
         try:

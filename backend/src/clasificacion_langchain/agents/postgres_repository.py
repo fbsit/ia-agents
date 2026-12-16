@@ -286,15 +286,9 @@ class PostgresAgentRepository:
     def list_all_agents(self) -> list[AgentRecord]:
         with self._connect() as conn:
             with conn.cursor() as cur:
-                cur.execute(
-                    f"""
-                    SELECT agent_id, org_id, company_id, name, objective, tone, description,
-                           rag_backend, generation_provider, use_openai_generation, openai_model,
-                           knowledge_dir, index_path, created_at::text, updated_at::text, indexed_at::text
-                    FROM {self.schema}.agents
-                    ORDER BY created_at ASC
-                    """
-                )
+                # SELECT * como el resto de los metodos: _row_to_agent espera el orden de columnas de la tabla
+                # (antes referenciaba un self.schema inexistente y fallaba siempre en Postgres).
+                cur.execute("SELECT * FROM agents ORDER BY created_at ASC")
                 rows = cur.fetchall()
         return [self._row_to_agent(row) for row in rows]
 

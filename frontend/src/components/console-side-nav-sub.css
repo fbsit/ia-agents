@@ -1,0 +1,22 @@
+/* Fase 23: sub-item de la barra lateral (p. ej. "Flujos de compra" bajo "Flows"). */
+.console-side-link.console-side-link--sub {
+  padding-left: 1.9rem;
+  min-height: 34px;
+  font-size: 0.86em;
+}
+
+.console-side-link.console-side-link--sub i {
+  font-size: 0.85em;
+  opacity: 0.85;
+}
+
+/* Barra contraida: el sub-item se centra como los demas iconos. */
+.console-side-nav.is-collapsed .console-side-link.console-side-link--sub {
+  padding: 0;
+}
+
+@media (min-width: 768px) and (max-width: 1279px) {
+  .console-side-nav:not(.is-expanded) .console-side-link.console-side-link--sub {
+    padding: 0;
+  }
+}

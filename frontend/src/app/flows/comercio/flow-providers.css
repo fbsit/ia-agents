@@ -1,0 +1,49 @@
+/* Fase 25: secciones por proveedor en "Flujos de compra" (color del proveedor en --pv-color). */
+.cf-provider-section {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-lg, 12px);
+  background: color-mix(in srgb, var(--pv-color, #64748b) 4%, transparent);
+}
+
+.cf-provider-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cf-provider-head h2 {
+  margin: 0;
+  font-size: 16px;
+  color: var(--ds-text);
+}
+
+.cf-provider-logo {
+  display: inline-grid;
+  place-items: center;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 6px;
+  border-radius: var(--ds-radius-md, 8px);
+  background: var(--pv-color, #64748b);
+  color: #0b1220;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.cf-provider-warn {
+  font-size: 12px;
+  color: var(--ds-amber-text, #fbbf24);
+}
+
+.cf-card.pv-accent {
+  border-left: 3px solid var(--pv-color, #64748b);
+}
+
+.cf-card-foot .cf-tenant-link {
+  margin-left: 0;
+  margin-right: auto;
+}
