@@ -1174,13 +1174,14 @@ class ToolAgent:
 _INTENT_TOOLS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\b(agenda|calendario|reuni[oó]n(es)?)\b", re.I), "revisar_agenda"),
     (re.compile(r"\b(correos?|mails?|e-?mails?|bandeja|outlook|gmail|inbox)\b", re.I), "revisar_correo"),
+    (re.compile(r"\b(archivos?|carpetas?|escritorio|descargas|mis documentos|desktop)\b", re.I), "listar_archivos"),
     (re.compile(r"\b(pon|pone|ponme|ponle|reproduce|reproduceme|toca|tocame)\b.*\b(youtube|canci[oó]n|m[uú]sica|tema|video|cumbia|"
                 r"reggaet[oó]n|guaracha|salsa|bachata|rock|pop)\b", re.I), "poner_en_youtube"),
 ]
 # "Armame una rutina que revise mi correo" no es revisar el correo ahora: programar o encargar lo decide el modelo.
 _LATER_INTENT = re.compile(r"\b(rutinas?|todos los d[ií]as|cada (d[ií]a|ma[ñn]ana|tarde|noche|lunes|semana|\d+|una|dos|tres)|"
                            r"recu[eé]rd[a-z]*|av[ií]s[a-z]*me|programa[a-z]*|ag[eé]nd(ar|ame|ale|amela|emos)|encarg[a-z]*|tareas?)\b", re.I)
-_WRITE_INTENT = re.compile(r"\b(env[ií]a|envi[aá]le|manda|m[aá]ndale|escribe|escr[ií]bele|redacta|responde|resp[oó]ndele|reenv[ií]a|borra|elimina)\b", re.I)
+_WRITE_INTENT = re.compile(r"\b(env[ií]a|env[ií][aá]le|manda|m[aá]ndale|escribe|escr[ií]bele|redacta|responde|resp[oó]ndele|reenv[ií]a|borra|elimina)\b", re.I)
 
 
 # Pedir algo que se repite o para despues ("todos los dias a las 9 revisame la agenda", "recuerdame...") es una rutina, no
@@ -1188,6 +1189,7 @@ _WRITE_INTENT = re.compile(r"\b(env[ií]a|envi[aá]le|manda|m[aá]ndale|escribe|
 _ROUTINE_INTENT = re.compile(r"\b((arm|cre|program|configur|hac|agreg|dej)[a-z]*\b.{0,40}\brutinas?|todos los d[ií]as|"
                              r"cada (d[ií]a|ma[ñn]ana|tarde|noche|lunes|martes|mi[eé]rcoles|jueves|viernes|semana|\d+ ?(h|horas?|min))|"
                              r"recu[eé]rd[a-z]*me|av[ií]s[a-z]*me)\b", re.I)
+_SCREENSHOT_INTENT = re.compile(r"\b(pantallazo|screenshot|captura(s)?( de)?( (la|mi|tu))? ?pantalla|captura)\b", re.I)
 _TASK_INTENT = re.compile(r"\b(encarg[a-z]*|tareas?|investig[a-z]*)\b", re.I)
 # "¿Que tenia que hacer a las 9?" pregunta por lo programado, no pide programar: una pregunta no fuerza crear nada.
 _QUESTION = re.compile(r"\?|^\W*(qu[eé]|cu[aá]l(es)?|cu[aá]ndo|cu[aá]nt[oa]s?|c[oó]mo|d[oó]nde|tengo|ten[ií]a|hay|me (dijiste|recordaste))\b", re.I)
@@ -1201,6 +1203,9 @@ def intent_tool(messages: list[dict[str, Any]], by_name: dict[str, Any]) -> str 
     if ("programar_rutina" in by_name and _ROUTINE_INTENT.search(text) and not _TASK_INTENT.search(text)
             and not _QUESTION.search(text)):
         return "programar_rutina"
+    if "captura_de_pantalla" in by_name and _SCREENSHOT_INTENT.search(text) and not _LATER_INTENT.search(text):
+        # Igual pide confirmacion antes de capturar; "manda un pantallazo" no es enviar un mensaje a terceros.
+        return "captura_de_pantalla"
     if _WRITE_INTENT.search(text) or _LATER_INTENT.search(text):
         return None
     for pattern, name in _INTENT_TOOLS:

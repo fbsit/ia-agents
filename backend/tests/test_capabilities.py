@@ -135,6 +135,19 @@ def test_agenda_is_forced_but_scheduling_a_routine_is_not_reading_now() -> None:
     assert intent_tool(user("qué tengo hoy en mi agenda"), with_routines) == "revisar_agenda"
 
 
+def test_files_and_screenshot_requests_force_the_tool() -> None:
+    tools = {name: object() for name in ("listar_archivos", "captura_de_pantalla", "programar_rutina")}
+    user = lambda text: [{"role": "user", "content": text}]  # noqa: E731
+    assert intent_tool(user("¿qué proyectos tengo en el escritorio?"), tools) == "listar_archivos"
+    assert intent_tool(user("muéstrame los archivos de descargas"), tools) == "listar_archivos"
+    assert intent_tool(user("mándame un pantallazo"), tools) == "captura_de_pantalla"
+    assert intent_tool(user("manda una captura de mi pantalla"), tools) == "captura_de_pantalla"
+    # Enviar algo a terceros o programarlo no se fuerza; sin la herramienta tampoco.
+    assert intent_tool(user("envíale el archivo a Juan"), tools) is None
+    assert intent_tool(user("todos los días mándame un pantallazo"), tools) == "programar_rutina"
+    assert intent_tool(user("mándame un pantallazo"), {"listar_archivos": object()}) is None
+
+
 # ------------------------------------------------------------------ agenda en el Chrome del PC
 
 
